@@ -1,6 +1,6 @@
 {
   "name": "lumen-installer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Installer for the Lumen programming language",
   "author": "JamesKnight0001",
   "license": "MIT",
@@ -31,15 +31,20 @@
     "win": {
       "target": [
         {
-          "target": "portable",
+          "target": "nsis",
           "arch": ["x64"]
         }
       ],
       "icon": "build/icon.ico",
       "signAndEditExecutable": false
     },
-    "portable": {
-      "artifactName": "LumenInstaller.exe"
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": true,
+      "artifactName": "LumenInstaller.exe",
+      "shortcutName": "Lumen Installer"
     }
   }
 }
