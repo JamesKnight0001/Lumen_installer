@@ -4,8 +4,6 @@ import type { VersionLists } from './install';
 export interface ProbeResult {
   here: boolean;
   hasCode: boolean;
-  /** Whether the installer can remove itself (installed via NSIS, not dev/unpacked). */
-  canCleanup: boolean;
   versions: VersionLists;
 }
 
@@ -25,7 +23,7 @@ export interface LumenApi {
   close(): void;
   probe(): Promise<ProbeResult>;
   openUrl(url: string): void;
-  install(tag: string, extTag: string | null, cleanup: boolean): Promise<ActionResult>;
+  install(tag: string, extTag: string | null): Promise<ActionResult>;
   uninstall(): Promise<ActionResult>;
   onProgress(cb: (u: ProgressUpdate) => void): () => void;
 }

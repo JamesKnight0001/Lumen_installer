@@ -4,8 +4,6 @@ import * as installer from './install';
 import type { ProbeResult, ActionResult, ProgressUpdate } from './types';
 
 let win: BrowserWindow | null = null;
-// When true, the installer removes itself once the window is closed.
-let pendingCleanup = false;
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -40,16 +38,9 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('window-all-closed', () => {
-  if (pendingCleanup) {
-    try {
-      installer.cleanupTemp();
-    } catch {
-      /* best effort */
-    }
-  }
-  app.quit();
-});
+// The portable build's NSIS launcher deletes the temp extraction folder
+// automatically once this process exits, so there's nothing to clean up here.
+app.on('window-all-closed', () => app.quit());
 
 // --- window controls --------------------------------------------------------
 ipcMain.on('win:minimize', () => win?.minimize());
@@ -66,7 +57,6 @@ ipcMain.handle('env:probe', async (): Promise<ProbeResult> => {
   return {
     here: installer.isHere(),
     hasCode: installer.hasCode(),
-    canCleanup: installer.canCleanup(),
     versions,
   };
 });
@@ -79,16 +69,12 @@ ipcMain.on('open:url', (_e, url: string) => {
 // --- install / uninstall (stream progress back to the renderer) ------------
 ipcMain.handle(
   'action:install',
-  async (e: IpcMainInvokeEvent, args: { tag: string; extTag: string | null; cleanup?: boolean }): Promise<ActionResult> => {
+  async (e: IpcMainInvokeEvent, args: { tag: string; extTag: string | null }): Promise<ActionResult> => {
     const send = (status: string | null, progress: number | null) =>
       e.sender.send('action:progress', { status, progress } as ProgressUpdate);
     try {
       const message = await installer.install({ tag: args.tag, extTag: args.extTag }, send);
-      pendingCleanup = !!args.cleanup && installer.canCleanup();
-      const note = pendingCleanup
-        ? `${message}\nThis installer will delete its temporary folder after you close it.`
-        : message;
-      return { ok: true, message: note };
+      return { ok: true, message };
     } catch (err) {
       return { ok: false, message: `Failed: ${(err as Error).message}` };
     }

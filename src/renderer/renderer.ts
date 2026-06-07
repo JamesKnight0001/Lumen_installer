@@ -133,8 +133,7 @@ async function runInstall(): Promise<void> {
   resetProgress();
   const tag = selected['sel-lumen'];
   const extTag = tog.classList.contains('on') && extEnabled ? selected['sel-ext'] : null;
-  // Cleanup always runs (the portable build extracts to %TEMP%); main gates it.
-  const res: ActionResult = await api.install(tag, extTag, true);
+  const res: ActionResult = await api.install(tag, extTag);
   renderDone(res.ok, res.message);
 }
 
@@ -154,7 +153,7 @@ $('uninstall-btn').addEventListener('click', runUninstall);
   try {
     env = await api.probe();
   } catch {
-    env = { here: false, hasCode: false, canCleanup: false, versions: { lumen: ['latest'], ext: ['latest'] } };
+    env = { here: false, hasCode: false, versions: { lumen: ['latest'], ext: ['latest'] } };
   }
 
   const selL = $('sel-lumen');

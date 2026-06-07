@@ -6,11 +6,10 @@ programming language. Electron + TypeScript, fully custom frameless UI.
 It downloads `lumen.exe`, drops it in `%LOCALAPPDATA%\Lumen\bin`, adds that to your
 user `PATH`, and can optionally install the VS Code extension.
 
-After a successful install it **automatically cleans up after itself**: the
-installer ships as a single **portable** .exe that extracts into a temporary
-folder under `%TEMP%` and runs from there. When you close it, that temp folder
-is deleted, leaving nothing behind. (There's no toggle — since the portable exe
-always runs from temp, cleanup always applies.) -> To prevent bloat.
+The installer ships as a single **portable** .exe. When launched it extracts
+itself into a temporary folder under `%TEMP%`, runs from there, and - when you
+close it - that temp folder is **deleted automatically by the portable launcher**
+itself. No background scripts, no leftover files, nothing installed. -> To prevent bloat.
 
 ## Usage
 Use it.

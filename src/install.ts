@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as https from 'https';
-import { execFile, execFileSync, spawn } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 
 const LUMEN_REPO = 'JamesKnight0001/Lumen';
 const EXT_REPO = 'JamesKnight0001/Lumen_lang';
@@ -290,57 +290,4 @@ export async function uninstall(send: Send): Promise<string> {
   }
   send(null, 1);
   return 'Lumen has been uninstalled.';
-}
-
-// --- self-cleanup --------------
-function appRunDir(): string {
-  // electron-builder portable sets these; prefer the most specific.
-  const p =
-    process.env.PORTABLE_EXECUTABLE_APP_FILENAME ||
-    process.env.PORTABLE_EXECUTABLE_DIR ||
-    process.cwd();
-  try {
-    const st = fs.statSync(p);
-    return st.isDirectory() ? p : path.dirname(p);
-  } catch {
-    return path.dirname(p);
-  }
-}
-
-// True only when we're actually running from inside the OS temp dir, so we
-// never delete a folder a user deliberately put the exe in.
-function isInTemp(dir: string): boolean {
-  const tmp = path.resolve(os.tmpdir()).toLowerCase();
-  return path.resolve(dir).toLowerCase().startsWith(tmp);
-}
-
-/** Can we safely clean ourselves up (running from a temp extraction folder)? */
-export function canCleanup(): boolean {
-  return isInTemp(appRunDir());
-}
-
-export function cleanupTemp(): boolean {
-  const dir = appRunDir();
-  if (!isInTemp(dir)) return false;
-  try {
-    const bat = path.join(os.tmpdir(), `lumen-cleanup-${process.pid}.cmd`);
-    // %~f0 is this batch file's own path, so it self-deletes last.
-    const script = [
-      '@echo off',
-      'ping 127.0.0.1 -n 3 >nul',
-      `rmdir /s /q "${dir}"`,
-      '(goto) 2>nul & del "%~f0"',
-      '',
-    ].join('\r\n');
-    fs.writeFileSync(bat, script);
-    const child = spawn('cmd', ['/c', bat], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    });
-    child.unref();
-    return true;
-  } catch {
-    return false;
-  }
 }
