@@ -1,10 +1,13 @@
 # Lumen Installer
 
+**LUMENLANCE is closed sourced**
+
 A small, modern desktop installer for the [Lumen](https://github.com/JamesKnight0001/Lumen)
 programming language. Electron + TypeScript, fully custom frameless UI.
 
-It downloads `lumen.exe`, drops it in `%LOCALAPPDATA%\Lumen\bin`, adds that to your
-user `PATH`, and can optionally install the VS Code extension.
+It downloads `lumen.exe` and the `lumenlance.exe` language server, drops them in
+`%LOCALAPPDATA%\Lumen\bin`, adds that to your user `PATH`, and can optionally
+install the VS Code extension.
 
 The installer ships as a single **portable** .exe. When launched it extracts
 itself into a temporary folder under `%TEMP%`, runs from there, and - when you

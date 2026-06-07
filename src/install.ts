@@ -32,6 +32,9 @@ export function binDir(): string {
 export function exePath(): string {
   return path.join(binDir(), 'lumen.exe');
 }
+export function lancePath(): string {
+  return path.join(binDir(), 'lumenlance.exe');
+}
 export function isHere(): boolean {
   return fs.existsSync(exePath());
 }
@@ -231,18 +234,33 @@ export async function install(
     `https://github.com/${LUMEN_REPO}/releases/latest/download/lumen.exe`;
 
   send('Downloading lumen.exe\u2026', 0.02);
-  const bytes = await download(url, (p) => send(null, p * 0.85));
+  const bytes = await download(url, (p) => send(null, p * 0.55));
   if (!bytes || bytes.length === 0) throw new Error('empty download');
+
+  // Lumenlance LSP server. Lives in the extension repo; tracks extTag when set.
+  const lanceTag = opts.extTag ?? 'latest';
+  send('Downloading lumenlance.exe\u2026', 0.57);
+  const lanceUrl =
+    (await assetUrl(EXT_REPO, lanceTag, (a) => a.name === 'lumenlance.exe')) ??
+    `https://github.com/${EXT_REPO}/releases/latest/download/lumenlance.exe`;
+  let lance: Buffer | null = null;
+  try {
+    lance = await download(lanceUrl, (p) => send(null, 0.57 + p * 0.28));
+  } catch {
+    /* server is optional: the vsix bundles its own copy */
+  }
 
   send('Installing\u2026', 0.88);
   const dir = binDir();
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(exePath(), bytes);
+  if (lance && lance.length > 0) fs.writeFileSync(lancePath(), lance);
 
   send('Adding to PATH\u2026', 0.92);
   pathAdd(dir);
 
   const lines = [`Installed to ${dir}`, 'Restart your terminal, then run: lumen'];
+  if (lance && lance.length > 0) lines.push('Lumenlance server installed');
 
   if (opts.extTag) {
     send('Installing VS Code extension\u2026', 0.95);
