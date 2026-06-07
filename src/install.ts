@@ -267,11 +267,16 @@ async function installExt(tag: string, send: Send): Promise<void> {
   const vsix = path.join(os.tmpdir(), 'lumen-lang.vsix');
   fs.writeFileSync(vsix, bytes);
   await new Promise<void>((resolve, reject) => {
+    // code.cmd lives under "Microsoft VS Code" (a path with spaces). Run it via
+    // `cmd /c call <code.cmd> ...` with shell:false, so Node quotes each argv
+    // item for CreateProcess and `call` tolerates the quoted, spaced .cmd path.
+    const cmd = process.env.ComSpec || 'cmd.exe';
     execFile(
-      code,
-      ['--install-extension', vsix, '--force'],
-      { windowsHide: true, shell: true },
-      (err) => (err ? reject(new Error('install-extension failed')) : resolve())
+      cmd,
+      ['/d', '/s', '/c', 'call', code, '--install-extension', vsix, '--force'],
+      { windowsHide: true },
+      (err, _stdout, stderr) =>
+        err ? reject(new Error((stderr || err.message).trim().split('\n')[0])) : resolve()
     );
   });
 }
