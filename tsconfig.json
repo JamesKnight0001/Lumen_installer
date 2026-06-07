@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "target": "ES2021",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "lib": ["ES2021"],
+    "outDir": "app",
+    "rootDir": "src",
+    "strict": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "sourceMap": false,
+    "resolveJsonModule": true
+  },
+  "include": ["src/main.ts", "src/preload.ts", "src/install.ts", "src/types.ts"],
+  "exclude": ["node_modules", "app", "dist"]
+}
