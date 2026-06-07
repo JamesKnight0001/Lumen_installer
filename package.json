@@ -31,20 +31,15 @@
     "win": {
       "target": [
         {
-          "target": "nsis",
+          "target": "portable",
           "arch": ["x64"]
         }
       ],
       "icon": "build/icon.ico",
       "signAndEditExecutable": false
     },
-    "nsis": {
-      "oneClick": true,
-      "perMachine": false,
-      "runAfterFinish": true,
-      "deleteAppDataOnUninstall": true,
-      "artifactName": "LumenInstaller.exe",
-      "shortcutName": "Lumen Installer"
+    "portable": {
+      "artifactName": "LumenInstaller.exe"
     }
   }
 }

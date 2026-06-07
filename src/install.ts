@@ -1,8 +1,3 @@
-// Install/uninstall logic for Lumen, in TypeScript (runs in Electron's main process).
-// Mirrors the original Rust installer: download lumen.exe into
-// %LOCALAPPDATA%\Lumen\bin, add it to the user PATH, optionally install the
-// VS Code extension from its .vsix release asset.
-
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -12,8 +7,6 @@ import { execFile, execFileSync, spawn } from 'child_process';
 const LUMEN_REPO = 'JamesKnight0001/Lumen';
 const EXT_REPO = 'JamesKnight0001/Lumen_lang';
 const UA = 'lumen-installer';
-// NSIS appId from package.json build.appId; the uninstaller registers under it.
-const APP_ID = 'dev.lumen.installer';
 
 export interface VersionLists {
   lumen: string[];
@@ -299,57 +292,48 @@ export async function uninstall(send: Send): Promise<string> {
   return 'Lumen has been uninstalled.';
 }
 
-// --- self-uninstall (remove the installer app itself) -----------------------
-
-// Read a single value from an HKCU uninstall key; null if missing.
-function regVal(key: string, name: string): string | null {
+// --- self-cleanup --------------
+function appRunDir(): string {
+  // electron-builder portable sets these; prefer the most specific.
+  const p =
+    process.env.PORTABLE_EXECUTABLE_APP_FILENAME ||
+    process.env.PORTABLE_EXECUTABLE_DIR ||
+    process.cwd();
   try {
-    const out = execFileSync('reg', ['query', key, '/v', name], {
-      encoding: 'utf8',
-      windowsHide: true,
-    });
-    for (const line of out.split(/\r?\n/)) {
-      const m = line.match(new RegExp(`${name}\\s+REG_(?:EXPAND_)?SZ\\s+(.*)$`, 'i'));
-      if (m) return m[1].trim();
-    }
+    const st = fs.statSync(p);
+    return st.isDirectory() ? p : path.dirname(p);
   } catch {
-    /* key/value not present */
+    return path.dirname(p);
   }
-  return null;
 }
 
-// Locate this installer's own NSIS uninstaller .exe, if it was installed via
-// the one-click NSIS package. Returns null when running unpacked/dev.
-export function selfUninstallerPath(): string | null {
-  // electron-builder registers per-user uninstall info under the appId GUID.
-  const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${APP_ID}`;
-  // Prefer an explicit uninstaller path; fall back to parsing the command.
-  const direct = regVal(key, 'UninstallerPath');
-  if (direct && fs.existsSync(direct)) return direct;
-  for (const name of ['QuietUninstallString', 'UninstallString']) {
-    const cmd = regVal(key, name);
-    if (!cmd) continue;
-    // Command looks like: "C:\...\Uninstall Lumen Installer.exe" /S
-    const m = cmd.match(/^"?(.+?\.exe)"?/i);
-    if (m && fs.existsSync(m[1])) return m[1];
-  }
-  return null;
+// True only when we're actually running from inside the OS temp dir, so we
+// never delete a folder a user deliberately put the exe in.
+function isInTemp(dir: string): boolean {
+  const tmp = path.resolve(os.tmpdir()).toLowerCase();
+  return path.resolve(dir).toLowerCase().startsWith(tmp);
 }
 
-/** True when the installer was installed (so it can remove itself). */
-export function canSelfUninstall(): boolean {
-  return selfUninstallerPath() !== null;
+/** Can we safely clean ourselves up (running from a temp extraction folder)? */
+export function canCleanup(): boolean {
+  return isInTemp(appRunDir());
 }
 
-// Spawn the NSIS uninstaller silently and detached so it outlives this process.
-// `/S` is the NSIS silent flag. We deliberately do NOT pass `_?=<dir>` so the
-// uninstaller copies itself to %TEMP% and can delete its own install dir once
-// this process has exited.
-export function selfUninstall(): boolean {
-  const un = selfUninstallerPath();
-  if (!un) return false;
+export function cleanupTemp(): boolean {
+  const dir = appRunDir();
+  if (!isInTemp(dir)) return false;
   try {
-    const child = spawn(un, ['/S'], {
+    const bat = path.join(os.tmpdir(), `lumen-cleanup-${process.pid}.cmd`);
+    // %~f0 is this batch file's own path, so it self-deletes last.
+    const script = [
+      '@echo off',
+      'ping 127.0.0.1 -n 3 >nul',
+      `rmdir /s /q "${dir}"`,
+      '(goto) 2>nul & del "%~f0"',
+      '',
+    ].join('\r\n');
+    fs.writeFileSync(bat, script);
+    const child = spawn('cmd', ['/c', bat], {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,

@@ -82,14 +82,6 @@ tog.addEventListener('click', () => {
   syncExt();
 });
 
-// ---- cleanup toggle (remove the installer itself when finished) ------------
-const cleanupTog = $('cleanup-tog');
-let cleanupEnabled = true; // gated by probe: only when the app can self-uninstall
-cleanupTog.addEventListener('click', () => {
-  if (!cleanupEnabled) return;
-  cleanupTog.classList.toggle('on');
-});
-
 // ---- state machine ---------------------------------------------------------
 function show(state: 'idle' | 'busy' | 'done'): void {
   (['idle', 'busy', 'done'] as const).forEach((s) => $('state-' + s).classList.add('hidden'));
@@ -141,8 +133,8 @@ async function runInstall(): Promise<void> {
   resetProgress();
   const tag = selected['sel-lumen'];
   const extTag = tog.classList.contains('on') && extEnabled ? selected['sel-ext'] : null;
-  const cleanup = cleanupTog.classList.contains('on') && cleanupEnabled;
-  const res: ActionResult = await api.install(tag, extTag, cleanup);
+  // Cleanup always runs (the portable build extracts to %TEMP%); main gates it.
+  const res: ActionResult = await api.install(tag, extTag, true);
   renderDone(res.ok, res.message);
 }
 
@@ -187,15 +179,6 @@ $('uninstall-btn').addEventListener('click', runUninstall);
     $('ext-sub').textContent = "VS Code not detected (the 'code' command isn't on PATH).";
   }
 
-  // Cleanup is only possible when the installer was installed via NSIS (it has
-  // an uninstaller registered). In dev/unpacked runs, disable it and force off.
-  cleanupEnabled = !!env.canCleanup;
-  if (!cleanupEnabled) {
-    cleanupTog.classList.remove('on');
-    cleanupTog.classList.add('disabled');
-    $('cleanup-text').classList.add('dim');
-    $('cleanup-sub').textContent = 'Not available for this build (no uninstaller registered).';
-  }
   extField.classList.remove('collapsed');
   if (tog.classList.contains('on') && extEnabled) {
     extField.style.maxHeight = extField.scrollHeight + 'px';

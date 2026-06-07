@@ -1,4 +1,3 @@
-// Electron main process: frameless window + typed IPC bridge to install logic.
 import { app, BrowserWindow, ipcMain, shell, IpcMainInvokeEvent } from 'electron';
 import * as path from 'path';
 import * as installer from './install';
@@ -42,12 +41,9 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  // If the user kept cleanup on, remove the installer itself now that the
-  // window is gone. The detached NSIS uninstaller deletes the install dir
-  // after this process exits.
   if (pendingCleanup) {
     try {
-      installer.selfUninstall();
+      installer.cleanupTemp();
     } catch {
       /* best effort */
     }
@@ -70,7 +66,7 @@ ipcMain.handle('env:probe', async (): Promise<ProbeResult> => {
   return {
     here: installer.isHere(),
     hasCode: installer.hasCode(),
-    canCleanup: installer.canSelfUninstall(),
+    canCleanup: installer.canCleanup(),
     versions,
   };
 });
@@ -88,10 +84,9 @@ ipcMain.handle(
       e.sender.send('action:progress', { status, progress } as ProgressUpdate);
     try {
       const message = await installer.install({ tag: args.tag, extTag: args.extTag }, send);
-      // Defer self-removal until the window closes; only if requested AND possible.
-      pendingCleanup = !!args.cleanup && installer.canSelfUninstall();
+      pendingCleanup = !!args.cleanup && installer.canCleanup();
       const note = pendingCleanup
-        ? `${message}\nThis installer will remove itself after you close it.`
+        ? `${message}\nThis installer will delete its temporary folder after you close it.`
         : message;
       return { ok: true, message: note };
     } catch (err) {
