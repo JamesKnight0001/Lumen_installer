@@ -1,4 +1,3 @@
-// Ambient types for the renderer (no imports → keeps renderer.ts a non-module script).
 interface VersionLists {
   lumen: string[];
   ext: string[];
@@ -6,6 +5,7 @@ interface VersionLists {
 interface ProbeResult {
   here: boolean;
   hasCode: boolean;
+  canCleanup: boolean;
   versions: VersionLists;
 }
 interface ActionResult {
@@ -21,7 +21,7 @@ interface LumenApi {
   close(): void;
   probe(): Promise<ProbeResult>;
   openUrl(url: string): void;
-  install(tag: string, extTag: string | null): Promise<ActionResult>;
+  install(tag: string, extTag: string | null, cleanup: boolean): Promise<ActionResult>;
   uninstall(): Promise<ActionResult>;
   onProgress(cb: (u: ProgressUpdate) => void): () => void;
 }

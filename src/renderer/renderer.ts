@@ -1,7 +1,4 @@
 // Renderer: wires the custom UI to the main process via window.lumen.
-// NOTE: this file must stay a NON-module script (no import/export) so the
-// compiled output is plain browser JS without a CommonJS `exports` wrapper.
-// Types come from renderer-types.d.ts (ambient).
 
 const api = window.lumen;
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T =>
@@ -20,7 +17,7 @@ document.querySelectorAll<HTMLAnchorElement>('.links a').forEach((a) => {
   a.addEventListener('click', () => api.openUrl(a.dataset.url ?? ''));
 });
 
-// ---- custom dropdown -------------------------------------------------------
+// ---- dropdown
 function buildDropdown(sel: HTMLElement): void {
   const items: string[] = JSON.parse(sel.dataset.items || '["latest"]');
   const optsBox = sel.querySelector<HTMLElement>('.options')!;
@@ -85,6 +82,14 @@ tog.addEventListener('click', () => {
   syncExt();
 });
 
+// ---- cleanup toggle (remove the installer itself when finished) ------------
+const cleanupTog = $('cleanup-tog');
+let cleanupEnabled = true; // gated by probe: only when the app can self-uninstall
+cleanupTog.addEventListener('click', () => {
+  if (!cleanupEnabled) return;
+  cleanupTog.classList.toggle('on');
+});
+
 // ---- state machine ---------------------------------------------------------
 function show(state: 'idle' | 'busy' | 'done'): void {
   (['idle', 'busy', 'done'] as const).forEach((s) => $('state-' + s).classList.add('hidden'));
@@ -136,7 +141,8 @@ async function runInstall(): Promise<void> {
   resetProgress();
   const tag = selected['sel-lumen'];
   const extTag = tog.classList.contains('on') && extEnabled ? selected['sel-ext'] : null;
-  const res: ActionResult = await api.install(tag, extTag);
+  const cleanup = cleanupTog.classList.contains('on') && cleanupEnabled;
+  const res: ActionResult = await api.install(tag, extTag, cleanup);
   renderDone(res.ok, res.message);
 }
 
@@ -156,7 +162,7 @@ $('uninstall-btn').addEventListener('click', runUninstall);
   try {
     env = await api.probe();
   } catch {
-    env = { here: false, hasCode: false, versions: { lumen: ['latest'], ext: ['latest'] } };
+    env = { here: false, hasCode: false, canCleanup: false, versions: { lumen: ['latest'], ext: ['latest'] } };
   }
 
   const selL = $('sel-lumen');
@@ -179,6 +185,16 @@ $('uninstall-btn').addEventListener('click', runUninstall);
     tog.classList.add('disabled');
     $('ext-text').classList.add('dim');
     $('ext-sub').textContent = "VS Code not detected (the 'code' command isn't on PATH).";
+  }
+
+  // Cleanup is only possible when the installer was installed via NSIS (it has
+  // an uninstaller registered). In dev/unpacked runs, disable it and force off.
+  cleanupEnabled = !!env.canCleanup;
+  if (!cleanupEnabled) {
+    cleanupTog.classList.remove('on');
+    cleanupTog.classList.add('disabled');
+    $('cleanup-text').classList.add('dim');
+    $('cleanup-sub').textContent = 'Not available for this build (no uninstaller registered).';
   }
   extField.classList.remove('collapsed');
   if (tog.classList.contains('on') && extEnabled) {

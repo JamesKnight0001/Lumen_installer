@@ -6,6 +6,17 @@ programming language. Electron + TypeScript, fully custom frameless UI.
 It downloads `lumen.exe`, drops it in `%LOCALAPPDATA%\Lumen\bin`, adds that to your
 user `PATH`, and can optionally install the VS Code extension.
 
+After a successful install it can also remove **itself** (the installer app):
+the **"Remove this installer when finished"** toggle (the *cleanup* option) is
+**on by default**. When on, closing the installer triggers its own NSIS
+uninstaller silently, so nothing is left behind. Turn it off to keep the
+installer around for later (e.g. to update or uninstall Lumen again). The toggle
+is disabled automatically for dev/unpacked runs, where there's no uninstaller to
+run. -> To prevent bloat.
+
+## Usage
+Use it.
+
 ## Requirements
 
 - Node.js 18+ and npm

@@ -7,11 +7,13 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as https from 'https';
-import { execFile, execFileSync } from 'child_process';
+import { execFile, execFileSync, spawn } from 'child_process';
 
 const LUMEN_REPO = 'JamesKnight0001/Lumen';
 const EXT_REPO = 'JamesKnight0001/Lumen_lang';
 const UA = 'lumen-installer';
+// NSIS appId from package.json build.appId; the uninstaller registers under it.
+const APP_ID = 'dev.lumen.installer';
 
 export interface VersionLists {
   lumen: string[];
@@ -295,4 +297,66 @@ export async function uninstall(send: Send): Promise<string> {
   }
   send(null, 1);
   return 'Lumen has been uninstalled.';
+}
+
+// --- self-uninstall (remove the installer app itself) -----------------------
+
+// Read a single value from an HKCU uninstall key; null if missing.
+function regVal(key: string, name: string): string | null {
+  try {
+    const out = execFileSync('reg', ['query', key, '/v', name], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    for (const line of out.split(/\r?\n/)) {
+      const m = line.match(new RegExp(`${name}\\s+REG_(?:EXPAND_)?SZ\\s+(.*)$`, 'i'));
+      if (m) return m[1].trim();
+    }
+  } catch {
+    /* key/value not present */
+  }
+  return null;
+}
+
+// Locate this installer's own NSIS uninstaller .exe, if it was installed via
+// the one-click NSIS package. Returns null when running unpacked/dev.
+export function selfUninstallerPath(): string | null {
+  // electron-builder registers per-user uninstall info under the appId GUID.
+  const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${APP_ID}`;
+  // Prefer an explicit uninstaller path; fall back to parsing the command.
+  const direct = regVal(key, 'UninstallerPath');
+  if (direct && fs.existsSync(direct)) return direct;
+  for (const name of ['QuietUninstallString', 'UninstallString']) {
+    const cmd = regVal(key, name);
+    if (!cmd) continue;
+    // Command looks like: "C:\...\Uninstall Lumen Installer.exe" /S
+    const m = cmd.match(/^"?(.+?\.exe)"?/i);
+    if (m && fs.existsSync(m[1])) return m[1];
+  }
+  return null;
+}
+
+/** True when the installer was installed (so it can remove itself). */
+export function canSelfUninstall(): boolean {
+  return selfUninstallerPath() !== null;
+}
+
+// Spawn the NSIS uninstaller silently and detached so it outlives this process.
+// `/S` is the NSIS silent flag. We deliberately do NOT pass `_?=<dir>` so the
+// uninstaller copies itself to %TEMP% and can delete its own install dir once
+// this process has exited.
+export function selfUninstall(): boolean {
+  const un = selfUninstallerPath();
+  if (!un) return false;
+  try {
+    const child = spawn(un, ['/S'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
 }

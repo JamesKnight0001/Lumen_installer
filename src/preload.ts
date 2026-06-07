@@ -7,8 +7,8 @@ const api: LumenApi = {
   close: () => ipcRenderer.send('win:close'),
   probe: () => ipcRenderer.invoke('env:probe') as Promise<ProbeResult>,
   openUrl: (url: string) => ipcRenderer.send('open:url', url),
-  install: (tag: string, extTag: string | null) =>
-    ipcRenderer.invoke('action:install', { tag, extTag }) as Promise<ActionResult>,
+  install: (tag: string, extTag: string | null, cleanup: boolean) =>
+    ipcRenderer.invoke('action:install', { tag, extTag, cleanup }) as Promise<ActionResult>,
   uninstall: () => ipcRenderer.invoke('action:uninstall') as Promise<ActionResult>,
   onProgress: (cb: (u: ProgressUpdate) => void) => {
     const handler = (_e: unknown, data: ProgressUpdate) => cb(data);
