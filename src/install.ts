@@ -22,6 +22,8 @@ interface GithubAsset {
 }
 interface GithubRelease {
   tag_name?: string;
+  draft?: boolean;
+  prerelease?: boolean;
   assets?: GithubAsset[];
 }
 
@@ -73,14 +75,18 @@ export function hasCode(): boolean {
 
 // --- HTTP helpers -----------------------------------------------------------
 
-function getJson<T>(url: string): Promise<T> {
+function getJson<T>(url: string, hops = 0): Promise<T> {
   return new Promise((resolve, reject) => {
+    if (hops > 5) {
+      reject(new Error(`too many redirects for ${url}`));
+      return;
+    }
     https
       .get(url, { headers: { 'User-Agent': UA, Accept: 'application/vnd.github+json' } }, (res) => {
         const code = res.statusCode ?? 0;
         if (code >= 300 && code < 400 && res.headers.location) {
           res.resume();
-          resolve(getJson<T>(res.headers.location));
+          resolve(getJson<T>(res.headers.location, hops + 1));
           return;
         }
         if (code !== 200) {
@@ -103,14 +109,18 @@ function getJson<T>(url: string): Promise<T> {
   });
 }
 
-function download(url: string, onProgress?: (p: number) => void): Promise<Buffer> {
+function download(url: string, onProgress?: (p: number) => void, hops = 0): Promise<Buffer> {
   return new Promise((resolve, reject) => {
+    if (hops > 5) {
+      reject(new Error(`too many redirects for ${url}`));
+      return;
+    }
     https
       .get(url, { headers: { 'User-Agent': UA } }, (res) => {
         const code = res.statusCode ?? 0;
         if (code >= 300 && code < 400 && res.headers.location) {
           res.resume();
-          resolve(download(res.headers.location, onProgress));
+          resolve(download(res.headers.location, onProgress, hops + 1));
           return;
         }
         if (code !== 200) {
@@ -141,7 +151,10 @@ async function releases(repo: string): Promise<string[]> {
       `https://api.github.com/repos/${repo}/releases?per_page=30`
     );
     if (Array.isArray(arr)) {
-      return arr.map((r) => r.tag_name).filter((t): t is string => Boolean(t));
+      return arr
+        .filter((r) => !r.draft) // drafts have no public download -> would 404
+        .map((r) => r.tag_name)
+        .filter((t): t is string => Boolean(t));
     }
   } catch {
     /* offline / rate-limited */
@@ -151,7 +164,13 @@ async function releases(repo: string): Promise<string[]> {
 
 export async function versionLists(): Promise<VersionLists> {
   const [a, b] = await Promise.all([releases(LUMEN_REPO), releases(EXT_REPO)]);
-  return { lumen: ['latest', ...a], ext: ['latest', ...b] };
+  // De-dupe against the synthetic 'latest' entry in case a repo literally tags a
+  // release "latest" (otherwise it'd appear twice in the dropdown).
+  const withLatest = (tags: string[]): string[] => [
+    'latest',
+    ...tags.filter((t) => t !== 'latest'),
+  ];
+  return { lumen: withLatest(a), ext: withLatest(b) };
 }
 
 async function assetUrl(
@@ -228,10 +247,20 @@ export async function install(
   send: Send
 ): Promise<string> {
   const tag = opts.tag ?? 'latest';
+  const isLatest = !tag || tag === 'latest';
   send('Finding release\u2026', 0);
-  const url =
-    (await assetUrl(LUMEN_REPO, tag, (a) => a.name === 'lumen.exe')) ??
-    `https://github.com/${LUMEN_REPO}/releases/latest/download/lumen.exe`;
+  // For a specific tag we must install THAT version: a missing asset is an
+  // error, never a silent fall-through to latest (which would install the wrong
+  // version while telling the user they got the one they picked). The bare
+  // /releases/latest/download URL is only a valid fallback when latest was asked.
+  let url = await assetUrl(LUMEN_REPO, tag, (a) => a.name === 'lumen.exe');
+  if (!url) {
+    if (isLatest) {
+      url = `https://github.com/${LUMEN_REPO}/releases/latest/download/lumen.exe`;
+    } else {
+      throw new Error(`release ${tag} has no lumen.exe asset`);
+    }
+  }
 
   send('Downloading lumen.exe\u2026', 0.02);
   const bytes = await download(url, (p) => send(null, p * 0.55));
@@ -239,13 +268,19 @@ export async function install(
 
   // Lumenlance LSP server. Lives in the extension repo; tracks extTag when set.
   const lanceTag = opts.extTag ?? 'latest';
+  const lanceIsLatest = !lanceTag || lanceTag === 'latest';
   send('Downloading lumenlance.exe\u2026', 0.57);
-  const lanceUrl =
-    (await assetUrl(EXT_REPO, lanceTag, (a) => a.name === 'lumenlance.exe')) ??
-    `https://github.com/${EXT_REPO}/releases/latest/download/lumenlance.exe`;
   let lance: Buffer | null = null;
   try {
-    lance = await download(lanceUrl, (p) => send(null, 0.57 + p * 0.28));
+    let lanceUrl = await assetUrl(EXT_REPO, lanceTag, (a) => a.name === 'lumenlance.exe');
+    // Only fall back to the latest-download URL when latest was requested;
+    // a specific tag with no server asset just skips (the vsix bundles one).
+    if (!lanceUrl && lanceIsLatest) {
+      lanceUrl = `https://github.com/${EXT_REPO}/releases/latest/download/lumenlance.exe`;
+    }
+    if (lanceUrl) {
+      lance = await download(lanceUrl, (p) => send(null, 0.57 + p * 0.28));
+    }
   } catch {
     /* server is optional: the vsix bundles its own copy */
   }

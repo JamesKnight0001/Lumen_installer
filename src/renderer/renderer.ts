@@ -66,9 +66,20 @@ let extEnabled = true;
 function syncExt(): void {
   const on = tog.classList.contains('on') && extEnabled;
   if (on) {
+    // Expand: clip during the height animation, then release the clip and the
+    // fixed max-height so an opened dropdown inside can overflow the field.
+    extField.classList.add('animating');
     extField.classList.remove('collapsed');
     extField.style.maxHeight = extField.scrollHeight + 'px';
+    const done = () => {
+      extField.classList.remove('animating');
+      extField.style.maxHeight = 'none';
+      extField.removeEventListener('transitionend', done);
+    };
+    extField.addEventListener('transitionend', done);
   } else {
+    // Collapse: clip, fix the start height, then animate to 0 next frame.
+    extField.classList.add('animating');
     extField.style.maxHeight = extField.scrollHeight + 'px';
     requestAnimationFrame(() => {
       extField.classList.add('collapsed');
@@ -180,7 +191,10 @@ $('uninstall-btn').addEventListener('click', runUninstall);
 
   extField.classList.remove('collapsed');
   if (tog.classList.contains('on') && extEnabled) {
-    extField.style.maxHeight = extField.scrollHeight + 'px';
+    // Expanded and not animating: no fixed cap, no clip, so the dropdown can
+    // overflow the field freely.
+    extField.classList.remove('animating');
+    extField.style.maxHeight = 'none';
   } else {
     extField.classList.add('collapsed');
     extField.style.maxHeight = '0px';
