@@ -9,6 +9,13 @@ It downloads `lumen.exe` and the `lumenlance.exe` language server, drops them in
 `%LOCALAPPDATA%\Lumen\bin`, adds that to your user `PATH`, and can optionally
 install the VS Code extension.
 
+It can also optionally install the **native compiler** (an LLVM/clang + lld
+toolchain) so `lumen build` produces native `.exe` files with no MSYS2 / winget /
+scoop prerequisite. That toolchain is packaged as a separate ~80 MB download and
+extracted to `%LOCALAPPDATA%\Lumen\llvm`, where the Lumen compiler auto-detects
+it. See [`scripts/README-llvm.md`](scripts/README-llvm.md) for how the bundle is
+built and published.
+
 The installer ships as a single **portable** .exe. When launched it extracts
 itself into a temporary folder under `%TEMP%`, runs from there, and - when you
 close it - that temp folder is **deleted automatically by the portable launcher**

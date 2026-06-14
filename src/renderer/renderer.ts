@@ -93,6 +93,13 @@ tog.addEventListener('click', () => {
   syncExt();
 });
 
+// ---- native compiler (LLVM) toggle: simple on/off, no version field --------
+const togLlvm = $('tog-llvm');
+togLlvm.addEventListener('click', () => {
+  if (togLlvm.classList.contains('disabled')) return;
+  togLlvm.classList.toggle('on');
+});
+
 // ---- state machine ---------------------------------------------------------
 function show(state: 'idle' | 'busy' | 'done'): void {
   (['idle', 'busy', 'done'] as const).forEach((s) => $('state-' + s).classList.add('hidden'));
@@ -144,7 +151,8 @@ async function runInstall(): Promise<void> {
   resetProgress();
   const tag = selected['sel-lumen'];
   const extTag = tog.classList.contains('on') && extEnabled ? selected['sel-ext'] : null;
-  const res: ActionResult = await api.install(tag, extTag);
+  const withLlvm = togLlvm.classList.contains('on') && !togLlvm.classList.contains('disabled');
+  const res: ActionResult = await api.install(tag, extTag, withLlvm);
   renderDone(res.ok, res.message);
 }
 
@@ -164,7 +172,7 @@ $('uninstall-btn').addEventListener('click', runUninstall);
   try {
     env = await api.probe();
   } catch {
-    env = { here: false, hasCode: false, versions: { lumen: ['latest'], ext: ['latest'] } };
+    env = { here: false, hasCode: false, llvmHere: false, versions: { lumen: ['latest'], ext: ['latest'] } };
   }
 
   const selL = $('sel-lumen');
@@ -187,6 +195,14 @@ $('uninstall-btn').addEventListener('click', runUninstall);
     tog.classList.add('disabled');
     $('ext-text').classList.add('dim');
     $('ext-sub').textContent = "VS Code not detected (the 'code' command isn't on PATH).";
+  }
+
+  // Native compiler toggle: if the bundled toolchain is already present, show it
+  // as installed (on + relabelled); otherwise default OFF (it's a big download).
+  if (env.llvmHere) {
+    togLlvm.classList.add('on', 'disabled');
+    $('llvm-text').classList.add('dim');
+    $('llvm-sub').innerHTML = 'Already installed - <code>lumen build</code> is ready.';
   }
 
   extField.classList.remove('collapsed');

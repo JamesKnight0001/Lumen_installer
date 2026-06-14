@@ -57,6 +57,7 @@ ipcMain.handle('env:probe', async (): Promise<ProbeResult> => {
   return {
     here: installer.isHere(),
     hasCode: installer.hasCode(),
+    llvmHere: installer.llvmHere(),
     versions,
   };
 });
@@ -69,11 +70,17 @@ ipcMain.on('open:url', (_e, url: string) => {
 // --- install / uninstall (stream progress back to the renderer) ------------
 ipcMain.handle(
   'action:install',
-  async (e: IpcMainInvokeEvent, args: { tag: string; extTag: string | null }): Promise<ActionResult> => {
+  async (
+    e: IpcMainInvokeEvent,
+    args: { tag: string; extTag: string | null; withLlvm?: boolean }
+  ): Promise<ActionResult> => {
     const send = (status: string | null, progress: number | null) =>
       e.sender.send('action:progress', { status, progress } as ProgressUpdate);
     try {
-      const message = await installer.install({ tag: args.tag, extTag: args.extTag }, send);
+      const message = await installer.install(
+        { tag: args.tag, extTag: args.extTag, withLlvm: args.withLlvm },
+        send
+      );
       return { ok: true, message };
     } catch (err) {
       return { ok: false, message: `Failed: ${(err as Error).message}` };

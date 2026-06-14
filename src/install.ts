@@ -6,7 +6,18 @@ import { execFile, execFileSync } from 'child_process';
 
 const LUMEN_REPO = 'JamesKnight0001/Lumen';
 const EXT_REPO = 'JamesKnight0001/Lumen_lang';
+// The LLVM/clang toolchain lives in its own fork repo and versions on its own
+// cadence (LLVM releases, not Lumen releases), so it has a dedicated repo +
+// release tag rather than tracking the compiler's tag.
+const LLVM_REPO = 'JamesKnight0001/lumen-llvm';
+const LLVM_TAG = 'llvm-21.1.6-lumen';
 const UA = 'lumen-installer';
+
+// The packaged LLVM/clang toolchain (built by scripts/pack-llvm.sh, uploaded as
+// a Lumen release asset). Extracted to %LOCALAPPDATA%\Lumen\llvm, whose bin/ the
+// Lumen compiler auto-detects (see compiler/src/llvm.rs), so `lumen build` works
+// with no MSYS2 / winget / scoop prerequisite.
+const LLVM_ASSET = 'lumen-llvm-x86_64-windows-gnu.zip';
 
 export interface VersionLists {
   lumen: string[];
@@ -39,6 +50,18 @@ export function lancePath(): string {
 }
 export function isHere(): boolean {
   return fs.existsSync(exePath());
+}
+
+// --- bundled LLVM toolchain -------------------------------------------------
+
+/** %LOCALAPPDATA%\Lumen\llvm - the dir the compiler scans for clang/lld. */
+export function llvmDir(): string {
+  const base = process.env.LOCALAPPDATA || os.homedir();
+  return path.join(base, 'Lumen', 'llvm');
+}
+/** True once the bundled toolchain is present (clang.exe is the entry point). */
+export function llvmHere(): boolean {
+  return fs.existsSync(path.join(llvmDir(), 'bin', 'clang.exe'));
 }
 
 // Resolve VS Code's code.cmd: known install dirs first, then PATH.
@@ -240,14 +263,117 @@ function pathDel(dir: string): void {
   writeUserPath(kept.join(';'));
 }
 
+// --- LLVM toolchain install -------------------------------------------------
+
+/**
+ * Download + extract the packaged LLVM/clang toolchain into %LOCALAPPDATA%\Lumen\llvm.
+ * Progress is reported over `send` on the [p0, p1] slice of the overall bar so
+ * it composes with the lumen.exe download. Returns a one-line status line.
+ */
+export async function installLlvm(tag: string, send: Send, p0 = 0, p1 = 1): Promise<string> {
+  void tag; // the toolchain versions independently of the compiler tag
+  const span = p1 - p0;
+  send('Finding native compiler\u2026', p0);
+  // Resolve the toolchain asset from its own repo/release. Match the asset by
+  // suffix so a versioned filename (e.g. lumen-llvm-<llvmver>-x86_64-...zip)
+  // still resolves; fall back to the tagged download URL, then latest.
+  let url = await assetUrl(LLVM_REPO, LLVM_TAG, (a) => a.name === LLVM_ASSET || a.name.endsWith('-x86_64-windows-gnu.zip'));
+  if (!url) url = `https://github.com/${LLVM_REPO}/releases/download/${LLVM_TAG}/${LLVM_ASSET}`;
+
+  send('Downloading native compiler (~80 MB)\u2026', p0 + span * 0.02);
+  const bytes = await download(url, (p) => send(null, p0 + span * (0.02 + p * 0.78)));
+  if (!bytes || bytes.length === 0) throw new Error('empty LLVM download');
+
+  // Stage zip -> extract to temp -> atomically swap into place, so a failed
+  // extraction never leaves a half-populated toolchain the compiler would try.
+  send('Extracting toolchain\u2026', p0 + span * 0.82);
+  const stamp = Date.now();
+  const tmpZip = path.join(os.tmpdir(), `lumen-llvm-${stamp}.zip`);
+  const tmpOut = path.join(os.tmpdir(), `lumen-llvm-${stamp}-x`);
+  fs.writeFileSync(tmpZip, bytes);
+  try {
+    extractZip(tmpZip, tmpOut);
+    // The zip has one top-level folder whose name carries the LLVM version
+    // (e.g. lumen-llvm-llvmorg-21.1.6-x86_64-windows-gnu), so don't assume a
+    // fixed name: find wherever bin/clang.exe actually landed and treat its
+    // grandparent as the toolchain root. Falls back to tmpOut if the zip has
+    // no wrapper folder.
+    const root = findLlvmRoot(tmpOut) ?? tmpOut;
+    const dest = llvmDir();
+    send('Installing toolchain\u2026', p0 + span * 0.95);
+    if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.renameSync(root, dest);
+  } finally {
+    try {
+      fs.rmSync(tmpZip, { force: true });
+      fs.rmSync(tmpOut, { recursive: true, force: true });
+    } catch {
+      /* best effort */
+    }
+  }
+
+  if (!llvmHere()) throw new Error('toolchain extracted but clang.exe is missing');
+  send(null, p1);
+  return 'Native compiler installed (lumen build works offline)';
+}
+
+/** Extract a .zip to outDir via PowerShell Expand-Archive (always present on
+ *  Windows 10+): no third-party dependency, no bundled unzip binary. */
+function extractZip(zip: string, outDir: string): void {
+  fs.mkdirSync(outDir, { recursive: true });
+  execFileSync(
+    'powershell',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${outDir}' -Force`,
+    ],
+    { windowsHide: true, stdio: 'ignore' }
+  );
+}
+
+/** Locate the toolchain root inside a freshly-extracted dir by finding
+ *  bin/clang.exe (the zip wraps everything in one version-named folder, so we
+ *  can't assume a fixed name). Returns the dir that directly contains bin/, or
+ *  null if no clang.exe is found within two levels. */
+function findLlvmRoot(base: string): string | null {
+  const hasClang = (d: string) => fs.existsSync(path.join(d, 'bin', 'clang.exe'));
+  if (hasClang(base)) return base;
+  let entries: string[] = [];
+  try {
+    entries = fs.readdirSync(base);
+  } catch {
+    return null;
+  }
+  for (const name of entries) {
+    const child = path.join(base, name);
+    try {
+      if (fs.statSync(child).isDirectory() && hasClang(child)) return child;
+    } catch {
+      /* skip */
+    }
+  }
+  return null;
+}
+
 // --- install / uninstall ----------------------------------------------------
 
 export async function install(
-  opts: { tag?: string; extTag?: string | null },
+  opts: { tag?: string; extTag?: string | null; withLlvm?: boolean },
   send: Send
 ): Promise<string> {
   const tag = opts.tag ?? 'latest';
   const isLatest = !tag || tag === 'latest';
+  // When the native toolchain is also requested it dominates the download
+  // (~80 MB vs ~a few MB), so the compiler+server share the first 0.30 of the
+  // bar and LLVM gets [0.30, 0.92]. Without it, the compiler+server use the
+  // historical [0, 0.88] layout unchanged.
+  const llvm = !!opts.withLlvm;
+  const pExe = llvm ? 0.18 : 0.55; // end of lumen.exe download slice
+  const pLance0 = llvm ? 0.19 : 0.57;
+  const pLance1 = llvm ? 0.28 : 0.85;
   send('Finding release\u2026', 0);
   // For a specific tag we must install THAT version: a missing asset is an
   // error, never a silent fall-through to latest (which would install the wrong
@@ -263,13 +389,13 @@ export async function install(
   }
 
   send('Downloading lumen.exe\u2026', 0.02);
-  const bytes = await download(url, (p) => send(null, p * 0.55));
+  const bytes = await download(url, (p) => send(null, p * pExe));
   if (!bytes || bytes.length === 0) throw new Error('empty download');
 
   // Lumenlance LSP server. Lives in the extension repo; tracks extTag when set.
   const lanceTag = opts.extTag ?? 'latest';
   const lanceIsLatest = !lanceTag || lanceTag === 'latest';
-  send('Downloading lumenlance.exe\u2026', 0.57);
+  send('Downloading lumenlance.exe\u2026', pLance0);
   let lance: Buffer | null = null;
   try {
     let lanceUrl = await assetUrl(EXT_REPO, lanceTag, (a) => a.name === 'lumenlance.exe');
@@ -279,23 +405,34 @@ export async function install(
       lanceUrl = `https://github.com/${EXT_REPO}/releases/latest/download/lumenlance.exe`;
     }
     if (lanceUrl) {
-      lance = await download(lanceUrl, (p) => send(null, 0.57 + p * 0.28));
+      lance = await download(lanceUrl, (p) => send(null, pLance0 + p * (pLance1 - pLance0)));
     }
   } catch {
     /* server is optional: the vsix bundles its own copy */
   }
 
-  send('Installing\u2026', 0.88);
+  send('Installing\u2026', pLance1);
   const dir = binDir();
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(exePath(), bytes);
   if (lance && lance.length > 0) fs.writeFileSync(lancePath(), lance);
 
-  send('Adding to PATH\u2026', 0.92);
+  send('Adding to PATH\u2026', pLance1 + 0.01);
   pathAdd(dir);
 
   const lines = [`Installed to ${dir}`, 'Restart your terminal, then run: lumen'];
   if (lance && lance.length > 0) lines.push('Lumenlance server installed');
+
+  // Optional: the bundled LLVM/clang toolchain, so `lumen build` (native, the
+  // default backend) works with no MSYS2/winget/scoop prerequisite.
+  if (llvm) {
+    try {
+      const msg = await installLlvm(tag, send, 0.3, 0.92);
+      lines.push(msg);
+    } catch (e) {
+      lines.push(`Native compiler skipped: ${(e as Error).message}`);
+    }
+  }
 
   if (opts.extTag) {
     send('Installing VS Code extension\u2026', 0.95);
@@ -345,6 +482,19 @@ export async function uninstall(send: Send): Promise<string> {
   send('Deleting files\u2026', 0.6);
   if (fs.existsSync(dir)) {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+  // Also remove the bundled LLVM toolchain (a sibling of bin/ under Lumen\).
+  const llvm = llvmDir();
+  if (fs.existsSync(llvm)) {
+    send('Removing native compiler\u2026', 0.8);
+    fs.rmSync(llvm, { recursive: true, force: true });
+  }
+  // Drop the now-empty Lumen\ parent if nothing else lives there.
+  try {
+    const parent = path.dirname(dir);
+    if (fs.existsSync(parent) && fs.readdirSync(parent).length === 0) fs.rmdirSync(parent);
+  } catch {
+    /* best effort */
   }
   send(null, 1);
   return 'Lumen has been uninstalled.';

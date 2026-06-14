@@ -5,6 +5,7 @@ interface VersionLists {
 interface ProbeResult {
   here: boolean;
   hasCode: boolean;
+  llvmHere: boolean;
   versions: VersionLists;
 }
 interface ActionResult {
@@ -20,7 +21,7 @@ interface LumenApi {
   close(): void;
   probe(): Promise<ProbeResult>;
   openUrl(url: string): void;
-  install(tag: string, extTag: string | null): Promise<ActionResult>;
+  install(tag: string, extTag: string | null, withLlvm: boolean): Promise<ActionResult>;
   uninstall(): Promise<ActionResult>;
   onProgress(cb: (u: ProgressUpdate) => void): () => void;
 }
