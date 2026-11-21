@@ -64,6 +64,88 @@ export function llvmHere(): boolean {
   return fs.existsSync(path.join(llvmDir(), 'bin', 'clang.exe'));
 }
 
+/** True when the COFF kernel-driver linker (lld-link.exe) is available in the bundled LLVM. */
+export function driverReady(): boolean {
+  return fs.existsSync(path.join(llvmDir(), 'bin', 'lld-link.exe'));
+}
+
+/** Query the installed lumen.exe version string (e.g. "Lumen 0.79.0"), or null if absent. */
+export function installedVersion(): string | null {
+  if (!isHere()) return null;
+  try {
+    const out = execFileSync(exePath(), ['version'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 4000,
+    });
+    return out.trim().split(/\r?\n/)[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+// --- local workspace discovery (offline / developer builds) -----------------
+
+const WORKSPACE_ROOT = path.resolve(__dirname, '..', '..');
+export const LOCAL_TAG = 'local (workspace)';
+
+export function localLumenExe(): string | null {
+  const rel = path.join(WORKSPACE_ROOT, 'Lumen', 'compiler', 'target', 'release', 'lumen.exe');
+  if (fs.existsSync(rel)) return rel;
+  const dbg = path.join(WORKSPACE_ROOT, 'Lumen', 'compiler', 'target', 'debug', 'lumen.exe');
+  if (fs.existsSync(dbg)) return dbg;
+  return null;
+}
+
+export function localLanceExe(): string | null {
+  const rel = path.join(WORKSPACE_ROOT, 'Lumenlance', 'server', 'target', 'release', 'lumenlance.exe');
+  if (fs.existsSync(rel)) return rel;
+  const bundled = path.join(WORKSPACE_ROOT, 'Lumen_lang', 'server', 'lumenlance.exe');
+  if (fs.existsSync(bundled)) return bundled;
+  return null;
+}
+
+export function localExtVsix(): string | null {
+  const extDir = path.join(WORKSPACE_ROOT, 'Lumen_lang');
+  if (!fs.existsSync(extDir)) return null;
+  try {
+    const vsixes = fs
+      .readdirSync(extDir)
+      .filter((f) => f.endsWith('.vsix'))
+      .sort()
+      .reverse();
+    return vsixes.length > 0 ? path.join(extDir, vsixes[0]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function localLlvmSource(): { kind: 'dir' | 'zip'; path: string } | null {
+  const distDir = path.join(WORKSPACE_ROOT, 'lumen-llvm', 'dist');
+  if (!fs.existsSync(distDir)) return null;
+  try {
+    const entries = fs.readdirSync(distDir);
+    for (const name of entries) {
+      const full = path.join(distDir, name);
+      if (
+        fs.statSync(full).isDirectory() &&
+        fs.existsSync(path.join(full, 'bin', 'clang.exe'))
+      ) {
+        return { kind: 'dir', path: full };
+      }
+    }
+    const zip = entries.find((f) => f.endsWith('-x86_64-windows-gnu.zip'));
+    if (zip) return { kind: 'zip', path: path.join(distDir, zip) };
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+export function hasLocalWorkspace(): boolean {
+  return localLumenExe() !== null;
+}
+
 // Resolve VS Code's code.cmd: known install dirs first, then PATH.
 let codeCmd: string | null | undefined; // undefined = not probed yet
 
@@ -187,13 +269,18 @@ async function releases(repo: string): Promise<string[]> {
 
 export async function versionLists(): Promise<VersionLists> {
   const [a, b] = await Promise.all([releases(LUMEN_REPO), releases(EXT_REPO)]);
+  const local = hasLocalWorkspace();
   // De-dupe against the synthetic 'latest' entry in case a repo literally tags a
   // release "latest" (otherwise it'd appear twice in the dropdown).
-  const withLatest = (tags: string[]): string[] => [
+  const withLatest = (tags: string[], hasLocal: boolean): string[] => [
+    ...(hasLocal ? [LOCAL_TAG] : []),
     'latest',
-    ...tags.filter((t) => t !== 'latest'),
+    ...tags.filter((t) => t !== 'latest' && t !== LOCAL_TAG),
   ];
-  return { lumen: withLatest(a), ext: withLatest(b) };
+  return {
+    lumen: withLatest(a, local),
+    ext: withLatest(b, localExtVsix() !== null),
+  };
 }
 
 async function assetUrl(
@@ -270,9 +357,49 @@ function pathDel(dir: string): void {
  * Progress is reported over `send` on the [p0, p1] slice of the overall bar so
  * it composes with the lumen.exe download. Returns a one-line status line.
  */
+function ensureLldLink(dest: string): void {
+  const lldLink = path.join(dest, 'bin', 'lld-link.exe');
+  const ldLld = path.join(dest, 'bin', 'ld.lld.exe');
+  if (!fs.existsSync(lldLink) && fs.existsSync(ldLld)) {
+    try {
+      fs.copyFileSync(ldLld, lldLink);
+    } catch {
+      /* best effort */
+    }
+  }
+}
+
 export async function installLlvm(tag: string, send: Send, p0 = 0, p1 = 1): Promise<string> {
-  void tag; // the toolchain versions independently of the compiler tag
   const span = p1 - p0;
+  const localSrc = localLlvmSource();
+  if (tag === LOCAL_TAG && localSrc) {
+    send('Installing local LLVM toolchain\u2026', p0 + span * 0.2);
+    const dest = llvmDir();
+    if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    if (localSrc.kind === 'dir') {
+      fs.cpSync(localSrc.path, dest, { recursive: true });
+    } else {
+      const stamp = Date.now();
+      const tmpOut = path.join(os.tmpdir(), `lumen-llvm-${stamp}-x`);
+      try {
+        extractZip(localSrc.path, tmpOut);
+        const root = findLlvmRoot(tmpOut) ?? tmpOut;
+        fs.renameSync(root, dest);
+      } finally {
+        try {
+          fs.rmSync(tmpOut, { recursive: true, force: true });
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    ensureLldLink(dest);
+    if (!llvmHere()) throw new Error('local toolchain copied but clang.exe is missing');
+    send(null, p1);
+    return 'Native compiler installed from local workspace (clang + ld.lld + lld-link)';
+  }
+
   send('Finding native compiler\u2026', p0);
   // Resolve the toolchain asset from its own repo/release. Match the asset by
   // suffix so a versioned filename (e.g. lumen-llvm-<llvmver>-x86_64-...zip)
@@ -304,6 +431,7 @@ export async function installLlvm(tag: string, send: Send, p0 = 0, p1 = 1): Prom
     if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.renameSync(root, dest);
+    ensureLldLink(dest);
   } finally {
     try {
       fs.rmSync(tmpZip, { force: true });
@@ -315,7 +443,7 @@ export async function installLlvm(tag: string, send: Send, p0 = 0, p1 = 1): Prom
 
   if (!llvmHere()) throw new Error('toolchain extracted but clang.exe is missing');
   send(null, p1);
-  return 'Native compiler installed (lumen build works offline)';
+  return 'Native compiler installed (lumen build + Windows .sys driver linker ready)';
 }
 
 /** Extract a .zip to outDir via PowerShell Expand-Archive (always present on
@@ -365,6 +493,7 @@ export async function install(
   send: Send
 ): Promise<string> {
   const tag = opts.tag ?? 'latest';
+  const isLocal = tag === LOCAL_TAG;
   const isLatest = !tag || tag === 'latest';
   // When the native toolchain is also requested it dominates the download
   // (~80 MB vs ~a few MB), so the compiler+server share the first 0.30 of the
@@ -374,41 +503,56 @@ export async function install(
   const pExe = llvm ? 0.18 : 0.55; // end of lumen.exe download slice
   const pLance0 = llvm ? 0.19 : 0.57;
   const pLance1 = llvm ? 0.28 : 0.85;
-  send('Finding release\u2026', 0);
-  // For a specific tag we must install THAT version: a missing asset is an
-  // error, never a silent fall-through to latest (which would install the wrong
-  // version while telling the user they got the one they picked). The bare
-  // /releases/latest/download URL is only a valid fallback when latest was asked.
-  let url = await assetUrl(LUMEN_REPO, tag, (a) => a.name === 'lumen.exe');
-  if (!url) {
-    if (isLatest) {
-      url = `https://github.com/${LUMEN_REPO}/releases/latest/download/lumen.exe`;
-    } else {
-      throw new Error(`release ${tag} has no lumen.exe asset`);
-    }
-  }
 
-  send('Downloading lumen.exe\u2026', 0.02);
-  const bytes = await download(url, (p) => send(null, p * pExe));
-  if (!bytes || bytes.length === 0) throw new Error('empty download');
-
-  // Lumenlance LSP server. Lives in the extension repo; tracks extTag when set.
-  const lanceTag = opts.extTag ?? 'latest';
-  const lanceIsLatest = !lanceTag || lanceTag === 'latest';
-  send('Downloading lumenlance.exe\u2026', pLance0);
+  let bytes: Buffer;
   let lance: Buffer | null = null;
-  try {
-    let lanceUrl = await assetUrl(EXT_REPO, lanceTag, (a) => a.name === 'lumenlance.exe');
-    // Only fall back to the latest-download URL when latest was requested;
-    // a specific tag with no server asset just skips (the vsix bundles one).
-    if (!lanceUrl && lanceIsLatest) {
-      lanceUrl = `https://github.com/${EXT_REPO}/releases/latest/download/lumenlance.exe`;
+
+  if (isLocal) {
+    const localExe = localLumenExe();
+    if (!localExe) throw new Error('no local workspace lumen.exe build found');
+    send('Copying local lumen.exe\u2026', 0.1);
+    bytes = fs.readFileSync(localExe);
+    send(null, pExe);
+    const localLance = localLanceExe();
+    if (localLance) {
+      send('Copying local lumenlance.exe\u2026', pLance0);
+      lance = fs.readFileSync(localLance);
+      send(null, pLance1);
     }
-    if (lanceUrl) {
-      lance = await download(lanceUrl, (p) => send(null, pLance0 + p * (pLance1 - pLance0)));
+  } else {
+    send('Finding release\u2026', 0);
+    let url = await assetUrl(LUMEN_REPO, tag, (a) => a.name === 'lumen.exe');
+    if (!url) {
+      if (isLatest) {
+        url = `https://github.com/${LUMEN_REPO}/releases/latest/download/lumen.exe`;
+      } else {
+        throw new Error(`release ${tag} has no lumen.exe asset`);
+      }
     }
-  } catch {
-    /* server is optional: the vsix bundles its own copy */
+
+    send('Downloading lumen.exe\u2026', 0.02);
+    bytes = await download(url, (p) => send(null, p * pExe));
+    if (!bytes || bytes.length === 0) throw new Error('empty download');
+
+    // Lumenlance LSP server. Lives in the extension repo; tracks extTag when set.
+    const lanceTag = opts.extTag ?? 'latest';
+    const lanceIsLatest = !lanceTag || lanceTag === 'latest';
+    send('Downloading lumenlance.exe\u2026', pLance0);
+    try {
+      if (lanceTag === LOCAL_TAG && localLanceExe()) {
+        lance = fs.readFileSync(localLanceExe()!);
+      } else {
+        let lanceUrl = await assetUrl(EXT_REPO, lanceTag, (a) => a.name === 'lumenlance.exe');
+        if (!lanceUrl && lanceIsLatest) {
+          lanceUrl = `https://github.com/${EXT_REPO}/releases/latest/download/lumenlance.exe`;
+        }
+        if (lanceUrl) {
+          lance = await download(lanceUrl, (p) => send(null, pLance0 + p * (pLance1 - pLance0)));
+        }
+      }
+    } catch {
+      /* server is optional: the vsix bundles its own copy */
+    }
   }
 
   send('Installing\u2026', pLance1);
@@ -420,8 +564,12 @@ export async function install(
   send('Adding to PATH\u2026', pLance1 + 0.01);
   pathAdd(dir);
 
-  const lines = [`Installed to ${dir}`, 'Restart your terminal, then run: lumen'];
-  if (lance && lance.length > 0) lines.push('Lumenlance server installed');
+  const ver = installedVersion();
+  const lines = [
+    `Installed ${ver ?? 'Lumen'} to ${dir}`,
+    'Restart your terminal, then run: lumen',
+  ];
+  if (lance && lance.length > 0) lines.push('Lumenlance language server installed');
 
   // Optional: the bundled LLVM/clang toolchain, so `lumen build` (native, the
   // default backend) works with no MSYS2/winget/scoop prerequisite.
@@ -451,15 +599,18 @@ export async function install(
 async function installExt(tag: string, send: Send): Promise<void> {
   const code = findCode();
   if (!code) throw new Error('VS Code CLI not found');
-  const url = await assetUrl(EXT_REPO, tag, (a) => a.name.endsWith('.vsix'));
-  if (!url) throw new Error('no .vsix asset in that release');
-  const bytes = await download(url, (p) => send(null, 0.95 + p * 0.04));
-  const vsix = path.join(os.tmpdir(), 'lumen-lang.vsix');
-  fs.writeFileSync(vsix, bytes);
+  let vsix: string;
+  if (tag === LOCAL_TAG && localExtVsix()) {
+    vsix = localExtVsix()!;
+    send(null, 0.99);
+  } else {
+    const url = await assetUrl(EXT_REPO, tag, (a) => a.name.endsWith('.vsix'));
+    if (!url) throw new Error('no .vsix asset in that release');
+    const bytes = await download(url, (p) => send(null, 0.95 + p * 0.04));
+    vsix = path.join(os.tmpdir(), 'lumen-lang.vsix');
+    fs.writeFileSync(vsix, bytes);
+  }
   await new Promise<void>((resolve, reject) => {
-    // code.cmd lives under "Microsoft VS Code" (a path with spaces). Run it via
-    // `cmd /c call <code.cmd> ...` with shell:false, so Node quotes each argv
-    // item for CreateProcess and `call` tolerates the quoted, spaced .cmd path.
     const cmd = process.env.ComSpec || 'cmd.exe';
     execFile(
       cmd,
@@ -469,6 +620,25 @@ async function installExt(tag: string, send: Send): Promise<void> {
         err ? reject(new Error((stderr || err.message).trim().split('\n')[0])) : resolve()
     );
   });
+}
+
+export function runDoctor(): {
+  compilerVersion: string | null;
+  lancePresent: boolean;
+  llvmPresent: boolean;
+  driverReady: boolean;
+  onPath: boolean;
+} {
+  const dir = binDir();
+  const curPath = readUserPath();
+  const onPath = curPath.split(';').some((p) => p.trim().toLowerCase() === dir.toLowerCase());
+  return {
+    compilerVersion: installedVersion(),
+    lancePresent: fs.existsSync(lancePath()),
+    llvmPresent: llvmHere(),
+    driverReady: driverReady(),
+    onPath,
+  };
 }
 
 export async function uninstall(send: Send): Promise<string> {

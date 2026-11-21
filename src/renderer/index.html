@@ -32,7 +32,13 @@
       <div class="mark"><img src="../../build/icon.png" alt="Lumen"></div>
     </div>
     <div class="title">Lumen</div>
-    <div class="tagline">A small, fast language that compiles to native code</div>
+    <div class="tagline">Fast native executables, C-ABI libraries, bare-metal kernels &amp; Windows .sys drivers</div>
+    <div class="health-bar" id="health-bar">
+      <span class="pill" id="pill-compiler" title="Lumen Compiler">Compiler</span>
+      <span class="pill" id="pill-llvm" title="LLVM + LLD Native Backend">LLVM</span>
+      <span class="pill" id="pill-driver" title="Windows .sys Driver Linker (lld-link)">Driver .sys</span>
+      <span class="pill" id="pill-code" title="VS Code CLI">VS Code</span>
+    </div>
   </div>
 
   <!-- IDLE / INSTALLED -->
@@ -84,7 +90,7 @@
         <div class="toggle on" id="tog-llvm"><div class="knob"></div></div>
         <div class="ext-text" id="llvm-text">
           <div class="t">Install the native compiler (LLVM) &mdash; recommended</div>
-          <div class="s" id="llvm-sub">Bundles clang + lld (~80&nbsp;MB) so <code>lumen build</code> makes native .exe files with no extra tools.</div>
+          <div class="s" id="llvm-sub">Bundles clang + ld.lld + lld-link + llvm-ar (~80&nbsp;MB) so <code>lumen build</code> produces native .exe, .dll, .a, ELF kernels, and Windows .sys drivers with no extra tools.</div>
         </div>
       </div>
     </div>
@@ -94,7 +100,10 @@
         <svg viewBox="0 0 24 24" fill="none"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 19h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span id="primary-label">Install Lumen</span>
       </button>
-      <div><button class="ghost hidden" id="uninstall-btn">Uninstall</button></div>
+      <div class="sub-actions">
+        <button class="ghost secondary" id="doctor-btn">Run Toolchain Doctor</button>
+        <button class="ghost hidden" id="uninstall-btn">Uninstall</button>
+      </div>
     </div>
   </div>
 

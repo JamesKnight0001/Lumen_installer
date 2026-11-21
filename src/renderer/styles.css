@@ -81,6 +81,12 @@ body::before{
 .logo .mark img{width:76px;height:76px;object-fit:contain}
 .title{font-size:32px;font-weight:700;letter-spacing:-.6px;color:#fff;margin-bottom:4px}
 .tagline{font-size:13.5px;color:var(--dim);line-height:1.5}
+.health-bar{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:12px}
+.pill{font-size:11.5px;font-weight:600;padding:3px 10px;border-radius:999px;background:var(--card-hi);
+  border:1px solid var(--line);color:var(--dim);display:inline-flex;align-items:center;gap:5px}
+.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--faint)}
+.pill.ok{color:var(--good);border-color:rgba(110,231,168,.3);background:rgba(63,224,138,.08)}
+.pill.ok::before{background:var(--accent);box-shadow:0 0 6px var(--accent)}
 
 /* ---- cards ---- */
 .card{
@@ -160,9 +166,12 @@ body::before{
 .btn svg{width:18px;height:18px}
 .btn:hover{filter:brightness(1.07);box-shadow:0 14px 32px -8px rgba(63,224,138,.7),inset 0 1px 0 rgba(255,255,255,.45)}
 .btn:active{transform:translateY(2px) scale(.99);box-shadow:0 5px 16px -6px rgba(63,224,138,.5)}
-.ghost{margin-top:12px;background:none;border:none;color:var(--bad);font-size:13.5px;font-weight:500;cursor:pointer;
+.sub-actions{display:flex;justify-content:center;gap:8px;margin-top:10px}
+.ghost{background:none;border:none;color:var(--bad);font-size:13.5px;font-weight:500;cursor:pointer;
   padding:7px 14px;border-radius:8px;transition:background .14s var(--ease)}
 .ghost:hover{background:rgba(255,123,138,.1)}
+.ghost.secondary{color:var(--accent-hi)}
+.ghost.secondary:hover{background:rgba(63,224,138,.12)}
 
 /* ---- busy ---- */
 .busy-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}

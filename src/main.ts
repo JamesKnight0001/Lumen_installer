@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, shell, IpcMainInvokeEvent } from 'electron';
 import * as path from 'path';
 import * as installer from './install';
-import type { ProbeResult, ActionResult, ProgressUpdate } from './types';
+import type { ProbeResult, DoctorReport, ActionResult, ProgressUpdate } from './types';
 
 let win: BrowserWindow | null = null;
 
@@ -58,8 +58,15 @@ ipcMain.handle('env:probe', async (): Promise<ProbeResult> => {
     here: installer.isHere(),
     hasCode: installer.hasCode(),
     llvmHere: installer.llvmHere(),
+    driverReady: installer.driverReady(),
+    installedVersion: installer.installedVersion(),
+    localWorkspace: installer.hasLocalWorkspace(),
     versions,
   };
+});
+
+ipcMain.handle('env:doctor', async (): Promise<DoctorReport> => {
+  return installer.runDoctor();
 });
 
 // --- open external links ----------------------------------------------------

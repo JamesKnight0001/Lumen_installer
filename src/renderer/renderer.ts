@@ -163,8 +163,33 @@ async function runUninstall(): Promise<void> {
   renderDone(res.ok, res.message);
 }
 
+async function runDoctor(): Promise<void> {
+  const doc = await api.doctor();
+  const lines = [
+    `Compiler: ${doc.compilerVersion ?? 'not installed'}`,
+    `Lumenlance LSP server: ${doc.lancePresent ? 'installed' : 'not installed'}`,
+    `LLVM + LLD native backend: ${doc.llvmPresent ? 'installed' : 'not installed'}`,
+    `Windows .sys driver linker (lld-link): ${doc.driverReady ? 'ready' : 'not installed'}`,
+    `User PATH entry: ${doc.onPath ? 'configured' : 'missing'}`,
+  ];
+  renderDone(Boolean(doc.compilerVersion), lines.join('\n'));
+}
+
+function updatePills(env: ProbeResult): void {
+  const setPill = (id: string, ok: boolean, label: string) => {
+    const el = $(id);
+    el.textContent = label;
+    el.classList.toggle('ok', ok);
+  };
+  setPill('pill-compiler', env.here, env.installedVersion || (env.here ? 'Compiler ✓' : 'Compiler'));
+  setPill('pill-llvm', env.llvmHere, env.llvmHere ? 'LLVM ✓' : 'LLVM');
+  setPill('pill-driver', env.driverReady, env.driverReady ? 'Driver .sys ✓' : 'Driver .sys');
+  setPill('pill-code', env.hasCode, env.hasCode ? 'VS Code ✓' : 'VS Code');
+}
+
 $('primary-btn').addEventListener('click', runInstall);
 $('uninstall-btn').addEventListener('click', runUninstall);
+$('doctor-btn').addEventListener('click', runDoctor);
 
 // ---- initial probe ---------------------------------------------------------
 (async () => {
@@ -172,8 +197,18 @@ $('uninstall-btn').addEventListener('click', runUninstall);
   try {
     env = await api.probe();
   } catch {
-    env = { here: false, hasCode: false, llvmHere: false, versions: { lumen: ['latest'], ext: ['latest'] } };
+    env = {
+      here: false,
+      hasCode: false,
+      llvmHere: false,
+      driverReady: false,
+      installedVersion: null,
+      localWorkspace: false,
+      versions: { lumen: ['latest'], ext: ['latest'] },
+    };
   }
+
+  updatePills(env);
 
   const selL = $('sel-lumen');
   selL.dataset.items = JSON.stringify(env.versions.lumen.length ? env.versions.lumen : ['latest']);
@@ -185,6 +220,9 @@ $('uninstall-btn').addEventListener('click', runUninstall);
   if (env.here) {
     $('fresh-copy').classList.add('hidden');
     $('installed-copy').classList.remove('hidden');
+    if (env.installedVersion) {
+      $('installed-copy').querySelector('.label')!.textContent = `${env.installedVersion} is installed`;
+    }
     $('primary-label').textContent = 'Update Lumen';
     $('uninstall-btn').classList.remove('hidden');
   }

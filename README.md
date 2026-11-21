@@ -1,9 +1,14 @@
-# Lumen Installer
+# Lumen Installer (v1.4.0)
 
 **LUMENLANCE is closed sourced**
 
 A small, modern desktop installer for the [Lumen](https://github.com/JamesKnight0001/Lumen)
 programming language. Electron + TypeScript, fully custom frameless UI.
+
+## What's New in v1.4.0
+- **Live Toolchain Health Pills & Doctor Check**: Shows live detection of the installed Lumen compiler version (`Lumen 0.79.0`), LLVM native backend (`clang` + `ld.lld`), Windows `.sys` kernel driver linker (`lld-link`), and VS Code CLI, plus an interactive **Run Toolchain Doctor** check.
+- **Local Workspace & Offline Install Mode (`local (workspace)`)**: Automatically detects sibling developer builds (`Lumen`, `Lumenlance`, `Lumen_lang`, and `lumen-llvm/dist`) and offers one-click local/offline installation alongside GitHub releases.
+- **Driver Linker Provisioning**: Ensures `lld-link.exe` is provisioned in `%LOCALAPPDATA%\Lumen\llvm\bin` so `lumen build --kind freestanding --target x86_64-pc-windows-msvc` builds native Windows `.sys` kernel drivers out of the box.
 
 It downloads `lumen.exe` and the `lumenlance.exe` language server, drops them in
 `%LOCALAPPDATA%\Lumen\bin`, adds that to your user `PATH`, and can optionally
