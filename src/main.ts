@@ -1,19 +1,28 @@
-import { app, BrowserWindow, ipcMain, shell, IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import * as path from 'path';
-import * as installer from './install';
-import type { ProbeResult, DoctorReport, ActionResult, ProgressUpdate } from './types';
+import {
+  cancelActiveInstall,
+  fetchReleases,
+  install,
+  openBinDir,
+  probe,
+  probeLocal,
+  runDoctor,
+  uninstall,
+} from './install';
+import type { ProgressUpdate } from './types';
 
 let win: BrowserWindow | null = null;
 
 function createWindow(): void {
   win = new BrowserWindow({
-    width: 480,
-    height: 640,
-    minWidth: 420,
-    minHeight: 560,
+    width: 560,
+    height: 700,
+    minWidth: 500,
+    minHeight: 620,
     resizable: true,
-    frame: false, // frameless: we draw our own title bar
-    backgroundColor: '#0a0c0a',
+    frame: false,
+    backgroundColor: '#070a08',
     show: false,
     icon: path.join(__dirname, '..', 'build', 'icon.ico'),
     webPreferences: {
@@ -25,83 +34,57 @@ function createWindow(): void {
 
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => win?.show());
-  win.setMenuBarVisibility(false);
   win.on('closed', () => {
+    cancelActiveInstall();
     win = null;
   });
 }
 
+function sendProgress(u: ProgressUpdate): void {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('progress', u);
+  }
+}
+
 app.whenReady().then(() => {
   createWindow();
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+
+  ipcMain.on('win:min', () => win?.minimize());
+  ipcMain.on('win:close', () => {
+    cancelActiveInstall();
+    win?.close();
+  });
+
+  ipcMain.handle('env:probeLocal', () => probeLocal());
+  ipcMain.handle('env:fetchReleases', () => fetchReleases());
+  ipcMain.handle('env:probe', () => probe());
+  ipcMain.handle('env:doctor', () => runDoctor());
+
+  ipcMain.on('open:url', (_, url: string) => {
+    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+      shell.openExternal(url);
+    }
+  });
+
+  ipcMain.handle('open:folder', (_, target?: string) => openBinDir(target));
+
+  ipcMain.handle(
+    'action:install',
+    async (_, args: { tag: string; extTag: string | null; withLlvm: boolean }) => {
+      return install(args.tag, args.extTag, args.withLlvm, sendProgress);
+    },
+  );
+
+  ipcMain.handle('action:cancel', () => {
+    cancelActiveInstall();
+  });
+
+  ipcMain.handle('action:uninstall', async () => {
+    return uninstall(sendProgress);
   });
 });
 
-// The portable build's NSIS launcher deletes the temp extraction folder
-// automatically once this process exits, so there's nothing to clean up here.
-app.on('window-all-closed', () => app.quit());
-
-// --- window controls --------------------------------------------------------
-ipcMain.on('win:minimize', () => win?.minimize());
-ipcMain.on('win:close', () => win?.close());
-
-// --- environment probe (initial UI state) ----------------------------------
-ipcMain.handle('env:probe', async (): Promise<ProbeResult> => {
-  let versions = { lumen: ['latest'], ext: ['latest'] };
-  try {
-    versions = await installer.versionLists();
-  } catch {
-    /* offline: keep "latest" only */
-  }
-  return {
-    here: installer.isHere(),
-    hasCode: installer.hasCode(),
-    llvmHere: installer.llvmHere(),
-    driverReady: installer.driverReady(),
-    installedVersion: installer.installedVersion(),
-    localWorkspace: installer.hasLocalWorkspace(),
-    versions,
-  };
-});
-
-ipcMain.handle('env:doctor', async (): Promise<DoctorReport> => {
-  return installer.runDoctor();
-});
-
-// --- open external links ----------------------------------------------------
-ipcMain.on('open:url', (_e, url: string) => {
-  if (typeof url === 'string' && /^https:\/\//.test(url)) shell.openExternal(url);
-});
-
-// --- install / uninstall (stream progress back to the renderer) ------------
-ipcMain.handle(
-  'action:install',
-  async (
-    e: IpcMainInvokeEvent,
-    args: { tag: string; extTag: string | null; withLlvm?: boolean }
-  ): Promise<ActionResult> => {
-    const send = (status: string | null, progress: number | null) =>
-      e.sender.send('action:progress', { status, progress } as ProgressUpdate);
-    try {
-      const message = await installer.install(
-        { tag: args.tag, extTag: args.extTag, withLlvm: args.withLlvm },
-        send
-      );
-      return { ok: true, message };
-    } catch (err) {
-      return { ok: false, message: `Failed: ${(err as Error).message}` };
-    }
-  }
-);
-
-ipcMain.handle('action:uninstall', async (e: IpcMainInvokeEvent): Promise<ActionResult> => {
-  const send = (status: string | null, progress: number | null) =>
-    e.sender.send('action:progress', { status, progress } as ProgressUpdate);
-  try {
-    const message = await installer.uninstall(send);
-    return { ok: true, message };
-  } catch (err) {
-    return { ok: false, message: `Failed: ${(err as Error).message}` };
-  }
+app.on('window-all-closed', () => {
+  cancelActiveInstall();
+  app.quit();
 });

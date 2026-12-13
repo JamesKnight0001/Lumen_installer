@@ -1,6 +1,6 @@
 {
   "name": "lumen-installer",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Installer for the Lumen programming language, Lumenlance LSP, LLVM/driver toolchain, and VS Code extension",
   "author": "JamesKnight0001",
   "license": "MIT",

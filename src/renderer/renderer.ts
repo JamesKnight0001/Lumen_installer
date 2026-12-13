@@ -1,256 +1,471 @@
-// Renderer: wires the custom UI to the main process via window.lumen.
-
-const api = window.lumen;
-const $ = <T extends HTMLElement = HTMLElement>(id: string): T =>
-  document.getElementById(id) as T;
-
-// selected version per dropdown id
-const selected: Record<string, string> = { 'sel-lumen': 'latest', 'sel-ext': 'latest' };
-
-// ---- window controls -------------------------------------------------------
-$('min-btn').addEventListener('click', () => api.minimize());
-$('close-btn').addEventListener('click', () => api.close());
-$('close2-btn').addEventListener('click', () => api.close());
-
-// ---- external links --------------------------------------------------------
-document.querySelectorAll<HTMLAnchorElement>('.links a').forEach((a) => {
-  a.addEventListener('click', () => api.openUrl(a.dataset.url ?? ''));
-});
-
-// ---- dropdown
-function buildDropdown(sel: HTMLElement): void {
-  const items: string[] = JSON.parse(sel.dataset.items || '["latest"]');
-  const optsBox = sel.querySelector<HTMLElement>('.options')!;
-  const curEl = sel.querySelector<HTMLElement>('.cur')!;
-  optsBox.innerHTML = '';
-  const current =
-    selected[sel.id] && items.includes(selected[sel.id]) ? selected[sel.id] : items[0];
-  selected[sel.id] = current;
-  curEl.textContent = current;
-  items.forEach((v) => {
-    const o = document.createElement('div');
-    o.className = 'opt' + (v === current ? ' sel' : '');
-    o.innerHTML = `<span class="v"></span><span class="check">\u2713</span>`;
-    o.querySelector('.v')!.textContent = v;
-    o.addEventListener('click', (e) => {
-      e.stopPropagation();
-      optsBox.querySelectorAll('.opt').forEach((x) => x.classList.remove('sel'));
-      o.classList.add('sel');
-      curEl.textContent = v;
-      selected[sel.id] = v;
-      sel.classList.remove('open');
-    });
-    optsBox.appendChild(o);
-  });
-}
-
-document.querySelectorAll<HTMLElement>('.select').forEach((sel) => {
-  buildDropdown(sel);
-  sel.querySelector('.select-btn')!.addEventListener('click', (e) => {
-    e.stopPropagation();
-    document.querySelectorAll('.select').forEach((s) => {
-      if (s !== sel) s.classList.remove('open');
-    });
-    sel.classList.toggle('open');
-  });
-});
-document.addEventListener('click', () =>
-  document.querySelectorAll('.select').forEach((s) => s.classList.remove('open'))
-);
-
-// ---- toggle (collapses the ext version field) ------------------------------
-const tog = $('tog');
-const extField = $('ext-field');
-let extEnabled = true;
-
-function syncExt(): void {
-  const on = tog.classList.contains('on') && extEnabled;
-  if (on) {
-    // Expand: clip during the height animation, then release the clip and the
-    // fixed max-height so an opened dropdown inside can overflow the field.
-    extField.classList.add('animating');
-    extField.classList.remove('collapsed');
-    extField.style.maxHeight = extField.scrollHeight + 'px';
-    const done = () => {
-      extField.classList.remove('animating');
-      extField.style.maxHeight = 'none';
-      extField.removeEventListener('transitionend', done);
-    };
-    extField.addEventListener('transitionend', done);
-  } else {
-    // Collapse: clip, fix the start height, then animate to 0 next frame.
-    extField.classList.add('animating');
-    extField.style.maxHeight = extField.scrollHeight + 'px';
-    requestAnimationFrame(() => {
-      extField.classList.add('collapsed');
-      extField.style.maxHeight = '0px';
-    });
-  }
-}
-tog.addEventListener('click', () => {
-  if (!extEnabled) return;
-  tog.classList.toggle('on');
-  syncExt();
-});
-
-// ---- native compiler (LLVM) toggle: simple on/off, no version field --------
-const togLlvm = $('tog-llvm');
-togLlvm.addEventListener('click', () => {
-  if (togLlvm.classList.contains('disabled')) return;
-  togLlvm.classList.toggle('on');
-});
-
-// ---- state machine ---------------------------------------------------------
-function show(state: 'idle' | 'busy' | 'done'): void {
-  (['idle', 'busy', 'done'] as const).forEach((s) => $('state-' + s).classList.add('hidden'));
-  $('state-' + state).classList.remove('hidden');
-}
-
-api.onProgress(({ status, progress }) => {
-  if (typeof status === 'string') $('busy-msg').textContent = status;
-  if (typeof progress === 'number') {
-    const pct = Math.round(progress * 100);
-    $('fill').style.width = pct + '%';
-    $('pct').textContent = pct + '%';
-  }
-});
-
-function renderDone(ok: boolean, message: string): void {
-  const head = $('done-head');
-  head.className = 'status-row ' + (ok ? 'good' : 'bad');
-  head.querySelector('.ico')!.textContent = ok ? '\u2713' : '\u2715';
-  head.querySelector('.label')!.textContent = ok ? 'All done' : 'Something went wrong';
-  const list = $('done-details');
-  list.innerHTML = '';
-  const checkSvg =
-    '<svg class="d-ico" viewBox="0 0 24 24" fill="none"><path d="M20 6L9 17l-5-5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  message
-    .split('\n')
-    .filter((l) => l.trim())
-    .forEach((line) => {
-      const d = document.createElement('div');
-      d.className = 'detail';
-      const html = line.replace(
-        /(run: )?(lumen\b|[A-Za-z]:\\[^\s]+)/g,
-        (_m, pre: string | undefined, tok: string) => (pre || '') + `<code>${tok}</code>`
-      );
-      d.innerHTML = (ok ? checkSvg : '') + '<span>' + html + '</span>';
-      list.appendChild(d);
-    });
-  show('done');
-}
-
-function resetProgress(): void {
-  $('busy-msg').textContent = 'Starting\u2026';
-  $('fill').style.width = '0%';
-  $('pct').textContent = '0%';
-}
-
-async function runInstall(): Promise<void> {
-  show('busy');
-  resetProgress();
-  const tag = selected['sel-lumen'];
-  const extTag = tog.classList.contains('on') && extEnabled ? selected['sel-ext'] : null;
-  const withLlvm = togLlvm.classList.contains('on') && !togLlvm.classList.contains('disabled');
-  const res: ActionResult = await api.install(tag, extTag, withLlvm);
-  renderDone(res.ok, res.message);
-}
-
-async function runUninstall(): Promise<void> {
-  show('busy');
-  resetProgress();
-  const res: ActionResult = await api.uninstall();
-  renderDone(res.ok, res.message);
-}
-
-async function runDoctor(): Promise<void> {
-  const doc = await api.doctor();
-  const lines = [
-    `Compiler: ${doc.compilerVersion ?? 'not installed'}`,
-    `Lumenlance LSP server: ${doc.lancePresent ? 'installed' : 'not installed'}`,
-    `LLVM + LLD native backend: ${doc.llvmPresent ? 'installed' : 'not installed'}`,
-    `Windows .sys driver linker (lld-link): ${doc.driverReady ? 'ready' : 'not installed'}`,
-    `User PATH entry: ${doc.onPath ? 'configured' : 'missing'}`,
-  ];
-  renderDone(Boolean(doc.compilerVersion), lines.join('\n'));
-}
-
-function updatePills(env: ProbeResult): void {
-  const setPill = (id: string, ok: boolean, label: string) => {
-    const el = $(id);
-    el.textContent = label;
-    el.classList.toggle('ok', ok);
+(() => {
+  const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
+    const el = document.getElementById(id);
+    if (!el) throw new Error(`Missing element #${id}`);
+    return el as T;
   };
-  setPill('pill-compiler', env.here, env.installedVersion || (env.here ? 'Compiler ✓' : 'Compiler'));
-  setPill('pill-llvm', env.llvmHere, env.llvmHere ? 'LLVM ✓' : 'LLVM');
-  setPill('pill-driver', env.driverReady, env.driverReady ? 'Driver .sys ✓' : 'Driver .sys');
-  setPill('pill-code', env.hasCode, env.hasCode ? 'VS Code ✓' : 'VS Code');
-}
 
-$('primary-btn').addEventListener('click', runInstall);
-$('uninstall-btn').addEventListener('click', runUninstall);
-$('doctor-btn').addEventListener('click', runDoctor);
+  const LOCAL_TAG = 'local (workspace)';
 
-// ---- initial probe ---------------------------------------------------------
-(async () => {
-  let env: ProbeResult;
-  try {
-    env = await api.probe();
-  } catch {
-    env = {
-      here: false,
-      hasCode: false,
-      llvmHere: false,
-      driverReady: false,
-      installedVersion: null,
-      localWorkspace: false,
-      versions: { lumen: ['latest'], ext: ['latest'] },
+  let localState: LocalProbeResult | null = null;
+  let releaseStateData: ReleaseInfo | null = null;
+  let chosenLumen = '';
+  let chosenExt = '';
+  let lastCmd = 'lumen doctor --json';
+
+  const setView = (mode: 'idle' | 'busy' | 'done') => {
+    $('viewIdle').hidden = mode !== 'idle';
+    $('viewBusy').hidden = mode !== 'busy';
+    $('viewDone').hidden = mode !== 'done';
+  };
+
+  const setHealthPill = (
+    id: string,
+    state: 'ok' | 'miss' | 'warn' | 'checking',
+    text: string,
+  ) => {
+    const el = $(id);
+    el.setAttribute('data-state', state);
+    const val = el.querySelector('.val');
+    if (val) val.textContent = text;
+  };
+
+  const shortVer = (ver: string | null): string => {
+    if (!ver) return 'Missing';
+    const m = ver.match(/\d+\.\d+\.\d+(?:-[^\s]+)?/);
+    return m ? `v${m[0]}` : ver;
+  };
+
+  const formatBytes = (bytes: number | null | undefined): string => {
+    if (!bytes || bytes <= 0) return '0 MB';
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  };
+
+  const formatSpeed = (bps: number | null | undefined): string => {
+    if (!bps || bps <= 0) return '';
+    return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
+  };
+
+  const closeAllMenus = () => {
+    document.querySelectorAll('.select.open').forEach((s) => {
+      s.classList.remove('open');
+      s.setAttribute('aria-expanded', 'false');
+    });
+  };
+
+  const populateSelect = (
+    wrapId: string,
+    items: string[],
+    current: string,
+    onPick: (val: string) => void,
+  ) => {
+    const wrap = $(wrapId);
+    const valEl = wrap.querySelector('.select-val') as HTMLElement;
+    const menu = wrap.querySelector('.select-menu') as HTMLElement;
+    menu.innerHTML = '';
+
+    const active = items.includes(current) ? current : items[0] || '';
+    valEl.textContent = active || 'Unavailable';
+
+    items.forEach((item) => {
+      const row = document.createElement('div');
+      row.className = `select-opt${item === active ? ' active' : ''}`;
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(item === active));
+
+      const name = document.createElement('span');
+      name.textContent = item;
+      row.appendChild(name);
+
+      if (item === LOCAL_TAG) {
+        const badge = document.createElement('span');
+        badge.className = 'opt-tag';
+        badge.textContent = 'DEV';
+        row.appendChild(badge);
+      }
+
+      row.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        valEl.textContent = item;
+        menu.querySelectorAll('.select-opt').forEach((o) => o.classList.remove('active'));
+        row.classList.add('active');
+        closeAllMenus();
+        onPick(item);
+      });
+
+      menu.appendChild(row);
+    });
+  };
+
+  const bindSelect = (wrapId: string) => {
+    const wrap = $(wrapId);
+    const toggle = () => {
+      const wasOpen = wrap.classList.contains('open');
+      closeAllMenus();
+      if (!wasOpen) {
+        wrap.classList.add('open');
+        wrap.setAttribute('aria-expanded', 'true');
+      }
     };
-  }
+    wrap.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggle();
+    });
+    wrap.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggle();
+      } else if (e.key === 'Escape') {
+        closeAllMenus();
+      }
+    });
+  };
 
-  updatePills(env);
+  const renderStages = (stages?: InstallStage[]) => {
+    const list = $('stageList');
+    if (!stages || stages.length === 0) return;
+    list.innerHTML = '';
+    for (const s of stages) {
+      const li = document.createElement('li');
+      li.className = 'stage-item';
+      li.setAttribute('data-status', s.status);
 
-  const selL = $('sel-lumen');
-  selL.dataset.items = JSON.stringify(env.versions.lumen.length ? env.versions.lumen : ['latest']);
-  buildDropdown(selL);
-  const selE = $('sel-ext');
-  selE.dataset.items = JSON.stringify(env.versions.ext.length ? env.versions.ext : ['latest']);
-  buildDropdown(selE);
+      const left = document.createElement('div');
+      left.className = 'stage-left';
 
-  if (env.here) {
-    $('fresh-copy').classList.add('hidden');
-    $('installed-copy').classList.remove('hidden');
-    if (env.installedVersion) {
-      $('installed-copy').querySelector('.label')!.textContent = `${env.installedVersion} is installed`;
+      const dot = document.createElement('span');
+      dot.className = 'stage-dot';
+      left.appendChild(dot);
+
+      const lbl = document.createElement('span');
+      lbl.textContent = s.label;
+      left.appendChild(lbl);
+
+      li.appendChild(left);
+
+      if (s.detail) {
+        const det = document.createElement('span');
+        det.className = 'stage-detail';
+        det.textContent = s.detail;
+        li.appendChild(det);
+      }
+
+      list.appendChild(li);
     }
-    $('primary-label').textContent = 'Update Lumen';
-    $('uninstall-btn').classList.remove('hidden');
-  }
+  };
 
-  extEnabled = !!env.hasCode;
-  if (!extEnabled) {
-    tog.classList.remove('on');
-    tog.classList.add('disabled');
-    $('ext-text').classList.add('dim');
-    $('ext-sub').textContent = "VS Code not detected (the 'code' command isn't on PATH).";
-  }
+  const applyLocalProbe = (p: LocalProbeResult) => {
+    localState = p;
 
-  // Native compiler toggle: if the bundled toolchain is already present, show it
-  // as installed (on + relabelled); otherwise default OFF (it's a big download).
-  if (env.llvmHere) {
-    togLlvm.classList.add('on', 'disabled');
-    $('llvm-text').classList.add('dim');
-    $('llvm-sub').innerHTML = 'Already installed - <code>lumen build</code> is ready.';
-  }
+    setHealthPill(
+      'pillCompiler',
+      p.here ? 'ok' : 'miss',
+      p.installedVersion ? shortVer(p.installedVersion) : p.here ? 'Installed' : 'Missing',
+    );
+    setHealthPill('pillLsp', p.lancePresent ? 'ok' : 'miss', p.lancePresent ? 'Lumenlance' : 'Missing');
+    setHealthPill('pillLlvm', p.llvmHere ? 'ok' : 'miss', p.llvmHere ? 'clang + lld' : 'Missing');
+    setHealthPill('pillDriver', p.driverReady ? 'ok' : 'miss', p.driverReady ? 'lld-link' : 'Missing');
+    setHealthPill('pillCuda', p.cudaReady ? 'ok' : 'warn', p.cudaReady ? 'nvcuda ready' : 'CPU / No CUDA');
+    setHealthPill(
+      'pillCode',
+      p.hasCode ? 'ok' : 'miss',
+      p.hasCode ? 'CLI ready' : 'Not on PATH',
+    );
 
-  extField.classList.remove('collapsed');
-  if (tog.classList.contains('on') && extEnabled) {
-    // Expanded and not animating: no fixed cap, no clip, so the dropdown can
-    // overflow the field freely.
-    extField.classList.remove('animating');
-    extField.style.maxHeight = 'none';
-  } else {
-    extField.classList.add('collapsed');
-    extField.style.maxHeight = '0px';
-  }
+    $('destPath').textContent = p.binDir;
+    $('btnUninstall').hidden = !p.here && !p.llvmHere && !p.lancePresent;
+    $('btnInstall').textContent = p.here ? 'Update / Repair Toolchain' : 'Install Lumen';
+
+    const chipLlvm = $('chipLlvm');
+    chipLlvm.hidden = !p.llvmHere;
+    chipLlvm.className = p.llvmHere ? 'chip ok' : 'chip';
+
+    const chkLlvm = $<HTMLInputElement>('chkLlvm');
+    // Default ON if LLVM is missing, OFF if already installed (user can still toggle ON to repair)
+    chkLlvm.checked = !p.llvmHere;
+
+    const chkExt = $<HTMLInputElement>('chkExt');
+    chkExt.checked = p.hasCode;
+    $('extPickerWrap').hidden = !chkExt.checked;
+
+    const pill = $('sourcePill');
+    if (p.localWorkspace) {
+      pill.hidden = false;
+      pill.className = 'source-pill';
+      pill.textContent = 'LOCAL DEV';
+      if (!chosenLumen) chosenLumen = LOCAL_TAG;
+      if (!chosenExt && p.localDetails.ext) chosenExt = LOCAL_TAG;
+      populateSelect('selLumen', [LOCAL_TAG, 'latest'], chosenLumen, (v) => {
+        chosenLumen = v;
+        updateActionAvailability();
+      });
+      populateSelect('selExt', [LOCAL_TAG, 'latest'], chosenExt || LOCAL_TAG, (v) => {
+        chosenExt = v;
+      });
+    }
+  };
+
+  const applyReleaseInfo = (r: ReleaseInfo) => {
+    releaseStateData = r;
+    const notice = $('envNotice');
+    const noticeText = $('envNoticeText');
+    const pill = $('sourcePill');
+
+    if (r.privateOrOffline && !r.hasToken) {
+      $('releaseState').textContent = localState?.localWorkspace
+        ? 'Private / offline fallback -> Workspace'
+        : 'GitHub repos private or offline';
+      notice.hidden = false;
+      noticeText.textContent = localState?.localWorkspace
+        ? 'GitHub repos are private. Using local workspace builds automatically.'
+        : 'GitHub repos are currently private (or offline). Select local workspace or retry once public.';
+      if (!localState?.localWorkspace) {
+        pill.hidden = false;
+        pill.className = 'source-pill warn';
+        pill.textContent = 'PRIVATE';
+      }
+    } else {
+      $('releaseState').textContent = `${r.versions.lumen.length} source(s) available`;
+      notice.hidden = true;
+    }
+
+    if (!r.versions.lumen.includes(chosenLumen)) {
+      chosenLumen = r.versions.lumen[0] || LOCAL_TAG;
+    }
+    if (!r.versions.ext.includes(chosenExt)) {
+      chosenExt = r.versions.ext[0] || 'latest';
+    }
+
+    populateSelect('selLumen', r.versions.lumen, chosenLumen, (v) => {
+      chosenLumen = v;
+      updateActionAvailability();
+    });
+    populateSelect('selExt', r.versions.ext, chosenExt, (v) => {
+      chosenExt = v;
+    });
+    updateActionAvailability();
+  };
+
+  const updateActionAvailability = () => {
+    const canInstall = Boolean(chosenLumen);
+    $<HTMLButtonElement>('btnInstall').disabled = !canInstall;
+  };
+
+  const refreshAll = async () => {
+    $('releaseState').textContent = 'Checking GitHub...';
+    const localPromise = window.lumen.probeLocal().then(applyLocalProbe);
+    const remotePromise = window.lumen.fetchReleases().then(applyReleaseInfo);
+    await Promise.allSettled([localPromise, remotePromise]);
+  };
+
+  const showDoneScreen = (opts: {
+    kind: 'ok' | 'err' | 'warn';
+    title: string;
+    message: string;
+    cmd?: string;
+    doctor?: DoctorReport;
+  }) => {
+    const icon = $('doneIcon');
+    icon.setAttribute('data-kind', opts.kind);
+    if (opts.kind === 'ok') {
+      icon.innerHTML =
+        '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7" /></svg>';
+    } else if (opts.kind === 'warn') {
+      icon.innerHTML =
+        '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 8v5" /><circle cx="12" cy="16.5" r="0.8" fill="currentColor" /></svg>';
+    } else {
+      icon.innerHTML =
+        '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>';
+    }
+
+    $('doneTitle').textContent = opts.title;
+    $('doneMsg').textContent = opts.message;
+
+    const matrix = $('doctorMatrix');
+    if (opts.doctor) {
+      matrix.hidden = false;
+      const rows: Array<[string, string, boolean]> = [
+        ['Lumen Compiler', opts.doctor.compilerVersion || 'Not installed', Boolean(opts.doctor.compilerVersion)],
+        ['Lumenlance LSP', opts.doctor.lancePresent ? 'Installed' : 'Missing', opts.doctor.lancePresent],
+        ['LLVM Native (clang + lld)', opts.doctor.llvmPresent ? 'Ready' : 'Missing', opts.doctor.llvmPresent],
+        ['Kernel Linker (lld-link)', opts.doctor.driverReady ? 'Ready (.sys)' : 'Missing', opts.doctor.driverReady],
+        ['CUDA GPU Runtime', opts.doctor.cudaReady ? 'Detected (nvcuda.dll)' : 'Not detected', opts.doctor.cudaReady],
+        ['User PATH', opts.doctor.onPath ? 'Configured' : 'Not on PATH', opts.doctor.onPath],
+        ['VS Code CLI', opts.doctor.hasCode ? 'Available' : 'Missing', opts.doctor.hasCode],
+      ];
+      matrix.innerHTML = '';
+      for (const [k, v, ok] of rows) {
+        const r = document.createElement('div');
+        r.className = 'doc-row';
+        const ke = document.createElement('span');
+        ke.className = 'k';
+        ke.textContent = k;
+        const ve = document.createElement('span');
+        ve.className = `v ${ok ? 'ok' : 'miss'}`;
+        ve.textContent = v;
+        r.appendChild(ke);
+        r.appendChild(ve);
+        matrix.appendChild(r);
+      }
+    } else {
+      matrix.hidden = true;
+    }
+
+    lastCmd = opts.cmd || 'lumen doctor --json';
+    $('cmdText').textContent = lastCmd;
+    setView('done');
+  };
+
+  // Wire controls
+  $('btnMin').addEventListener('click', () => window.lumen.minimize());
+  $('btnClose').addEventListener('click', () => window.lumen.close());
+  $('btnRefresh').addEventListener('click', () => {
+    void refreshAll();
+  });
+
+  bindSelect('selLumen');
+  bindSelect('selExt');
+  document.addEventListener('click', closeAllMenus);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeAllMenus();
+  });
+
+  $<HTMLInputElement>('chkExt').addEventListener('change', (e) => {
+    const checked = (e.target as HTMLInputElement).checked;
+    $('extPickerWrap').hidden = !checked;
+  });
+
+  $('btnOpenFolderIdle').addEventListener('click', () => {
+    void window.lumen.openFolder(localState?.binDir);
+  });
+
+  $('btnDoneFolder').addEventListener('click', () => {
+    void window.lumen.openFolder(localState?.binDir);
+  });
+
+  $('btnCopyCmd').addEventListener('click', async () => {
+    const btn = $('btnCopyCmd');
+    try {
+      await navigator.clipboard.writeText(lastCmd);
+      btn.textContent = 'Copied!';
+      setTimeout(() => {
+        btn.textContent = 'Copy';
+      }, 1500);
+    } catch {
+      btn.textContent = 'Select';
+    }
+  });
+
+  $('btnInstall').addEventListener('click', async () => {
+    $('btnCancel').removeAttribute('disabled');
+    const tag = chosenLumen || LOCAL_TAG;
+    const extEnabled = $<HTMLInputElement>('chkExt').checked;
+    const extTag = extEnabled ? chosenExt || releaseStateData?.versions.ext[0] || 'latest' : null;
+    const withLlvm = $<HTMLInputElement>('chkLlvm').checked;
+
+    $('busyStatus').textContent = 'Starting installation...';
+    $('busyPct').textContent = '0%';
+    $('progressFill').style.width = '0%';
+    $('busyBytes').textContent = 'Initializing...';
+    $('busySpeed').textContent = '';
+    $('stageList').innerHTML = '';
+    setView('busy');
+
+    const res = await window.lumen.install(tag, extTag, withLlvm);
+    await refreshAll();
+
+    if (res.canceled) {
+      showDoneScreen({
+        kind: 'warn',
+        title: 'Installation Cancelled',
+        message: res.message,
+      });
+    } else if (res.ok) {
+      showDoneScreen({
+        kind: 'ok',
+        title: 'Lumen Toolchain Ready',
+        message: res.message,
+        cmd: 'lumen doctor --json',
+      });
+    } else {
+      showDoneScreen({
+        kind: 'err',
+        title: 'Installation Issue',
+        message: res.message,
+        cmd: 'lumen doctor --json',
+      });
+    }
+  });
+
+  $('btnCancel').addEventListener('click', () => {
+    $('btnCancel').setAttribute('disabled', 'true');
+    $('busyStatus').textContent = 'Cancelling & cleaning temporary files...';
+    void window.lumen.cancel();
+  });
+
+  $('btnDoctor').addEventListener('click', async () => {
+    const d = await window.lumen.doctor();
+    const healthy = Boolean(d.compilerVersion && d.onPath);
+    showDoneScreen({
+      kind: healthy ? 'ok' : 'warn',
+      title: healthy ? 'Toolchain Doctor: Healthy' : 'Toolchain Doctor: Attention Needed',
+      message: healthy
+        ? `Lumen CLI and environment checks completed (${d.binDir}).`
+        : 'Some optional or core toolchain components are not currently active.',
+      cmd: 'lumen doctor --json',
+      doctor: d,
+    });
+  });
+
+  $('btnUninstall').addEventListener('click', async () => {
+    $('busyStatus').textContent = 'Uninstalling Lumen...';
+    $('busyPct').textContent = '25%';
+    $('progressFill').style.width = '25%';
+    $('stageList').innerHTML = '';
+    setView('busy');
+
+    const res = await window.lumen.uninstall();
+    await refreshAll();
+    showDoneScreen({
+      kind: res.ok ? 'ok' : 'err',
+      title: res.ok ? 'Uninstalled' : 'Uninstall Failed',
+      message: res.message,
+      cmd: 'echo Removed Lumen toolchain',
+    });
+  });
+
+  $('btnDoneBack').addEventListener('click', () => {
+    $('btnCancel').removeAttribute('disabled');
+    setView('idle');
+  });
+
+  $('btnDoneClose').addEventListener('click', () => window.lumen.close());
+
+  $('lnkRepo').addEventListener('click', () =>
+    window.lumen.openUrl('https://github.com/JamesKnight0001/Lumen'),
+  );
+  $('lnkReleases').addEventListener('click', () =>
+    window.lumen.openUrl('https://github.com/JamesKnight0001/Lumen/releases'),
+  );
+
+  window.lumen.onProgress((u) => {
+    if (u.status) $('busyStatus').textContent = u.status;
+    if (typeof u.progress === 'number') {
+      const pct = Math.min(100, Math.max(0, Math.round(u.progress)));
+      $('busyPct').textContent = `${pct}%`;
+      $('progressFill').style.width = `${pct}%`;
+      const track = document.querySelector('.progress-track');
+      if (track) track.setAttribute('aria-valuenow', String(pct));
+    }
+    if (u.downloadedBytes) {
+      $('busyBytes').textContent = u.totalBytes
+        ? `${formatBytes(u.downloadedBytes)} / ${formatBytes(u.totalBytes)}`
+        : `${formatBytes(u.downloadedBytes)} downloaded`;
+    }
+    $('busySpeed').textContent = formatSpeed(u.speedBps);
+    if (u.stages) renderStages(u.stages);
+  });
+
+  // Boot: immediate local probe, parallel background GitHub check
+  void refreshAll();
 })();

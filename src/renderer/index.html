@@ -1,147 +1,237 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
-<title>Lumen Installer</title>
-<link rel="stylesheet" href="styles.css">
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'" />
+  <title>Lumen Installer</title>
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div class="ambient" aria-hidden="true"></div>
 
-<!-- title bar -->
-<div class="titlebar">
-  <div class="title-left">
-    <span class="title-dot"></span>
-    <span class="title-text">Lumen Installer</span>
-  </div>
-  <div class="winbtns">
-    <button class="winbtn" id="min-btn" title="Minimize">
-      <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.4"/></svg>
-    </button>
-    <button class="winbtn close" id="close-btn" title="Close">
-      <svg viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" stroke-width="1.4"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" stroke="currentColor" stroke-width="1.4"/></svg>
-    </button>
-  </div>
-</div>
+  <div class="shell">
+    <!-- Custom Frameless Titlebar -->
+    <header class="titlebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Lumen</span>
+        <span class="brand-ver">v1.5.0</span>
+        <span class="source-pill" id="sourcePill" hidden>LOCAL</span>
+      </div>
+      <div class="win-controls">
+        <button class="win-btn" id="btnRefresh" type="button" title="Re-scan toolchain & releases" aria-label="Refresh">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7" />
+            <path d="M13.5 2.5v2.7h-2.7" />
+          </svg>
+        </button>
+        <button class="win-btn" id="btnMin" type="button" title="Minimize" aria-label="Minimize">
+          <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5">
+            <line x1="2" y1="6" x2="10" y2="6" />
+          </svg>
+        </button>
+        <button class="win-btn close" id="btnClose" type="button" title="Close" aria-label="Close">
+          <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5">
+            <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" />
+            <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
+          </svg>
+        </button>
+      </div>
+    </header>
 
-<!-- body -->
-<div class="body">
-  <div class="header">
-    <div class="logo">
-      <div class="halo"></div>
-      <div class="mark"><img src="../../build/icon.png" alt="Lumen"></div>
-    </div>
-    <div class="title">Lumen</div>
-    <div class="tagline">Fast native executables, C-ABI libraries, bare-metal kernels &amp; Windows .sys drivers</div>
-    <div class="health-bar" id="health-bar">
-      <span class="pill" id="pill-compiler" title="Lumen Compiler">Compiler</span>
-      <span class="pill" id="pill-llvm" title="LLVM + LLD Native Backend">LLVM</span>
-      <span class="pill" id="pill-driver" title="Windows .sys Driver Linker (lld-link)">Driver .sys</span>
-      <span class="pill" id="pill-code" title="VS Code CLI">VS Code</span>
-    </div>
-  </div>
+    <main class="content">
+      <!-- Hero Section -->
+      <section class="hero">
+        <div class="hero-copy">
+          <h1 id="headline">Install Lumen Toolchain</h1>
+          <p id="subline">Compiler, Lumenlance LSP, native LLVM backend &amp; kernel linker.</p>
+        </div>
+        <div class="badge-row" id="envNotice" hidden>
+          <span class="notice-dot"></span>
+          <span id="envNoticeText"></span>
+        </div>
+      </section>
 
-  <!-- IDLE / INSTALLED -->
-  <div id="state-idle">
-    <div class="card interactive">
-      <div id="fresh-copy">
-        <div class="card-head">
-          <div class="card-icon">
-            <svg viewBox="0 0 24 24" fill="none"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 19h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <!-- 6-Pill Live Health Matrix -->
+      <section class="health-grid" aria-label="Toolchain Status">
+        <div class="health-card" id="pillCompiler" data-state="checking">
+          <span class="health-k">Compiler</span>
+          <span class="health-v"><span class="dot"></span><span class="val">Checking...</span></span>
+        </div>
+        <div class="health-card" id="pillLsp" data-state="checking">
+          <span class="health-k">LSP Server</span>
+          <span class="health-v"><span class="dot"></span><span class="val">Checking...</span></span>
+        </div>
+        <div class="health-card" id="pillLlvm" data-state="checking">
+          <span class="health-k">LLVM Native</span>
+          <span class="health-v"><span class="dot"></span><span class="val">Checking...</span></span>
+        </div>
+        <div class="health-card" id="pillDriver" data-state="checking">
+          <span class="health-k">Driver (.sys)</span>
+          <span class="health-v"><span class="dot"></span><span class="val">Checking...</span></span>
+        </div>
+        <div class="health-card" id="pillCuda" data-state="checking">
+          <span class="health-k">CUDA GPU</span>
+          <span class="health-v"><span class="dot"></span><span class="val">Checking...</span></span>
+        </div>
+        <div class="health-card" id="pillCode" data-state="checking">
+          <span class="health-k">VS Code</span>
+          <span class="health-v"><span class="dot"></span><span class="val">Checking...</span></span>
+        </div>
+      </section>
+
+      <!-- IDLE VIEW -->
+      <section id="viewIdle" class="panel">
+        <div class="card">
+          <div class="field-row">
+            <div class="field-head">
+              <label class="field-label" id="lblLumenVer">Toolchain Release</label>
+              <span class="field-hint" id="releaseState">Checking GitHub...</span>
+            </div>
+            <div class="select" id="selLumen" tabindex="0" role="combobox" aria-expanded="false" aria-labelledby="lblLumenVer">
+              <span class="select-val">Loading...</span>
+              <svg class="select-chev" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <path d="M3 4.5l3 3 3-3" />
+              </svg>
+              <div class="select-menu" role="listbox"></div>
+            </div>
           </div>
-          <div>
-            <div class="card-title">Install Lumen</div>
-            <div class="card-desc">Downloads lumen.exe, installs it to your user folder, and adds it to PATH.</div>
+
+          <div class="divider"></div>
+
+          <!-- Toggle 1: LLVM Native + Driver Linker -->
+          <div class="opt-row">
+            <label class="opt-left" for="chkLlvm">
+              <span class="opt-title">
+                Native LLVM + Kernel Linker
+                <span class="chip" id="chipLlvm" hidden>Installed</span>
+              </span>
+              <span class="opt-desc">Installs <code>clang</code>, <code>ld.lld</code> &amp; <code>lld-link</code> (~80 MB) for native <code>.exe</code> &amp; <code>.sys</code> builds.</span>
+            </label>
+            <label class="switch">
+              <input type="checkbox" id="chkLlvm" />
+              <span class="track"></span>
+            </label>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Toggle 2: VS Code Extension -->
+          <div class="opt-row">
+            <label class="opt-left" for="chkExt">
+              <span class="opt-title">
+                Lumen VS Code Extension
+                <span class="chip" id="chipExt">Intelligent LSP</span>
+              </span>
+              <span class="opt-desc" id="extDesc">Syntax diagnostics, <code>@</code> attributes, snippets &amp; GPU/kernel tasks.</span>
+            </label>
+            <label class="switch">
+              <input type="checkbox" id="chkExt" />
+              <span class="track"></span>
+            </label>
+          </div>
+
+          <div class="sub-select" id="extPickerWrap" hidden>
+            <div class="select compact" id="selExt" tabindex="0" role="combobox" aria-expanded="false" aria-label="Extension version">
+              <span class="select-val">latest</span>
+              <svg class="select-chev" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <path d="M3 4.5l3 3 3-3" />
+              </svg>
+              <div class="select-menu" role="listbox"></div>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Target Directory Bar -->
+          <div class="dest-row">
+            <div class="dest-meta">
+              <span class="dest-k">Install Target</span>
+              <code class="dest-v" id="destPath">%LOCALAPPDATA%\Lumen\bin</code>
+            </div>
+            <button class="ghost-btn sm" id="btnOpenFolderIdle" type="button" title="Open installation folder">Open</button>
           </div>
         </div>
-      </div>
-      <div id="installed-copy" class="hidden">
-        <div class="status-row good"><span class="ico">✓</span><span class="label">Lumen is installed</span></div>
-        <div class="card-desc">You can update to a newer version or remove it.</div>
-      </div>
-      <div class="field">
-        <span class="field-label">Version</span>
-        <div class="select" id="sel-lumen" data-items='["latest"]'>
-          <div class="select-btn"><span class="cur">latest</span><span class="chev"></span></div>
-          <div class="options"></div>
-        </div>
-      </div>
-    </div>
 
-    <div class="card interactive">
-      <div class="ext">
-        <div class="toggle on" id="tog"><div class="knob"></div></div>
-        <div class="ext-text" id="ext-text">
-          <div class="t">Install the VS Code extension</div>
-          <div class="s" id="ext-sub">Syntax highlighting, indentation, and a Run button for .lm files.</div>
+        <div class="actions">
+          <button class="primary-btn" id="btnInstall" type="button">Install Lumen</button>
+          <div class="sec-row">
+            <button class="ghost-btn" id="btnDoctor" type="button">Toolchain Doctor</button>
+            <button class="ghost-btn danger" id="btnUninstall" type="button" hidden>Uninstall</button>
+          </div>
         </div>
-      </div>
-      <div class="field ext-field" id="ext-field">
-        <span class="field-label">Version</span>
-        <div class="select" id="sel-ext" data-items='["latest"]'>
-          <div class="select-btn"><span class="cur">latest</span><span class="chev"></span></div>
-          <div class="options"></div>
-        </div>
-      </div>
-    </div>
+      </section>
 
-    <div class="card interactive">
-      <div class="ext">
-        <div class="toggle on" id="tog-llvm"><div class="knob"></div></div>
-        <div class="ext-text" id="llvm-text">
-          <div class="t">Install the native compiler (LLVM) &mdash; recommended</div>
-          <div class="s" id="llvm-sub">Bundles clang + ld.lld + lld-link + llvm-ar (~80&nbsp;MB) so <code>lumen build</code> produces native .exe, .dll, .a, ELF kernels, and Windows .sys drivers with no extra tools.</div>
-        </div>
-      </div>
-    </div>
+      <!-- BUSY VIEW -->
+      <section id="viewBusy" class="panel" hidden>
+        <div class="card busy-card">
+          <div class="busy-top">
+            <div class="busy-label-wrap">
+              <span class="spinner" aria-hidden="true"></span>
+              <span class="busy-title" id="busyStatus">Preparing installation...</span>
+            </div>
+            <span class="busy-pct" id="busyPct">0%</span>
+          </div>
 
-    <div class="actions">
-      <button class="btn" id="primary-btn">
-        <svg viewBox="0 0 24 24" fill="none"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 19h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span id="primary-label">Install Lumen</span>
-      </button>
-      <div class="sub-actions">
-        <button class="ghost secondary" id="doctor-btn">Run Toolchain Doctor</button>
-        <button class="ghost hidden" id="uninstall-btn">Uninstall</button>
-      </div>
-    </div>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+
+          <div class="busy-telemetry">
+            <span id="busyBytes">Streaming artifacts...</span>
+            <span id="busySpeed" class="mono"></span>
+          </div>
+
+          <ul class="stage-list" id="stageList"></ul>
+        </div>
+
+        <div class="actions">
+          <button class="ghost-btn danger" id="btnCancel" type="button">Cancel Installation</button>
+        </div>
+      </section>
+
+      <!-- DONE / DOCTOR VIEW -->
+      <section id="viewDone" class="panel" hidden>
+        <div class="card done-card">
+          <div class="done-head">
+            <div class="done-icon" id="doneIcon" data-kind="ok" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+            <div>
+              <h2 class="done-title" id="doneTitle">Ready</h2>
+              <p class="done-msg" id="doneMsg"></p>
+            </div>
+          </div>
+
+          <div class="doctor-matrix" id="doctorMatrix" hidden></div>
+
+          <div class="cmd-box" id="cmdBox">
+            <code id="cmdText">lumen doctor --json</code>
+            <button class="ghost-btn sm" id="btnCopyCmd" type="button">Copy</button>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button class="primary-btn" id="btnDoneClose" type="button">Finish &amp; Close</button>
+          <div class="sec-row">
+            <button class="ghost-btn" id="btnDoneBack" type="button">Back to Options</button>
+            <button class="ghost-btn" id="btnDoneFolder" type="button">Open Folder</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <button class="link-btn" id="lnkRepo" type="button">GitHub</button>
+      <span class="sep" aria-hidden="true">&middot;</span>
+      <button class="link-btn" id="lnkReleases" type="button">Releases</button>
+      <span class="sep" aria-hidden="true">&middot;</span>
+      <span class="foot-note">Windows x64 Portable</span>
+    </footer>
   </div>
 
-  <!-- BUSY -->
-  <div id="state-busy" class="hidden">
-    <div class="card">
-      <div class="busy-head">
-        <span class="card-title" style="margin:0">Working…</span>
-        <span class="pct" id="pct">0%</span>
-      </div>
-      <div class="progress"><div class="fill" id="fill"></div></div>
-      <div class="busy-row">
-        <div class="spinner"></div>
-        <div class="msg" id="busy-msg">Starting…</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- DONE -->
-  <div id="state-done" class="hidden">
-    <div class="card">
-      <div class="status-row good" id="done-head"><span class="ico">✓</span><span class="label">All done</span></div>
-      <div class="detail-list" id="done-details"></div>
-    </div>
-    <div class="actions"><button class="btn" id="close2-btn"><span>Close</span></button></div>
-  </div>
-</div>
-
-<!-- footer -->
-<div class="footer">
-  <div class="links">
-    <a data-url="https://github.com/JamesKnight0001/Lumen">Lumen</a>
-    <span class="sep">•</span>
-    <a data-url="https://github.com/JamesKnight0001/Lumen_lang">VS Code extension</a>
-  </div>
-  <div class="credit">Created by JamesKnight0001</div>
-</div>
-
-<script src="renderer.js"></script>
+  <script src="renderer.js"></script>
 </body>
 </html>

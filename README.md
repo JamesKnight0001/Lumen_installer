@@ -1,9 +1,14 @@
-# Lumen Installer (v1.4.0)
+# Lumen Installer (v1.5.0)
 
 **LUMENLANCE is closed sourced**
 
-A small, modern desktop installer for the [Lumen](https://github.com/JamesKnight0001/Lumen)
+A fast, obsidian-emerald desktop installer for the [Lumen](https://github.com/JamesKnight0001/Lumen)
 programming language. Electron + TypeScript, fully custom frameless UI.
+
+## What's New in v1.5.0
+- **Instant Startup & Split Environment Probe**: Separates local toolchain detection (`probeLocal`) from non-blocking GitHub release discovery (`fetchReleases`), so the UI opens immediately even when repositories are private or offline.
+- **Parallel Keep-Alive Streaming & `bsdtar` Extraction**: Downloads compiler, `lumenlance` LSP, VS Code `.vsix`, and LLVM archive concurrently with live `MB/s` telemetry and extracts LLVM via Windows `tar.exe` (`Expand-Archive` fallback), with full cancellation and temp cleanup.
+- **Obsidian-Emerald UI & CUDA / LSP Diagnostics**: Upgraded 6-pill live health matrix (`Compiler`, `LSP Server`, `LLVM Native`, `Driver (.sys)`, `CUDA GPU`, `VS Code`), private-repo graceful fallback banner (`local (workspace)`), ordered stage list, and interactive Toolchain Doctor matrix with one-click command copy & folder launch.
 
 ## What's New in v1.4.0
 - **Live Toolchain Health Pills & Doctor Check**: Shows live detection of the installed Lumen compiler version (`Lumen 0.79.0`), LLVM native backend (`clang` + `ld.lld`), Windows `.sys` kernel driver linker (`lld-link`), and VS Code CLI, plus an interactive **Run Toolchain Doctor** check.

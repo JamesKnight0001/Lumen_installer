@@ -1,671 +1,1171 @@
 import * as fs from 'fs';
-import * as os from 'os';
+import * as fsp from 'fs/promises';
 import * as path from 'path';
 import * as https from 'https';
-import { execFile, execFileSync } from 'child_process';
+import * as http from 'http';
+import * as os from 'os';
+import { execFile, spawn } from 'child_process';
+import { shell } from 'electron';
+import type {
+  ActionResult,
+  DoctorReport,
+  InstallStage,
+  LocalProbeResult,
+  LocalWorkspaceDetails,
+  ProgressUpdate,
+  ProbeResult,
+  ReleaseInfo,
+  VersionLists,
+} from './types';
 
-const LUMEN_REPO = 'JamesKnight0001/Lumen';
-const EXT_REPO = 'JamesKnight0001/Lumen_lang';
-// The LLVM/clang toolchain lives in its own fork repo and versions on its own
-// cadence (LLVM releases, not Lumen releases), so it has a dedicated repo +
-// release tag rather than tracking the compiler's tag.
-const LLVM_REPO = 'JamesKnight0001/lumen-llvm';
-const LLVM_TAG = 'llvm-21.1.6-lumen';
-const UA = 'lumen-installer';
+export const LUMEN_REPO = 'JamesKnight0001/Lumen';
+export const EXT_REPO = 'JamesKnight0001/Lumen_lang';
+export const LLVM_REPO = 'JamesKnight0001/lumen-llvm';
+export const LLVM_TAG = 'llvm-21.1.6-lumen';
+export const LLVM_ASSET = 'lumen-llvm-x86_64-windows-gnu.zip';
+export const LOCAL_TAG = 'local (workspace)';
 
-// The packaged LLVM/clang toolchain (built by scripts/pack-llvm.sh, uploaded as
-// a Lumen release asset). Extracted to %LOCALAPPDATA%\Lumen\llvm, whose bin/ the
-// Lumen compiler auto-detects (see compiler/src/llvm.rs), so `lumen build` works
-// with no MSYS2 / winget / scoop prerequisite.
-const LLVM_ASSET = 'lumen-llvm-x86_64-windows-gnu.zip';
+const TLS_AGENT = new https.Agent({
+  keepAlive: true,
+  maxSockets: 6,
+  keepAliveMsecs: 15_000,
+});
 
-export interface VersionLists {
-  lumen: string[];
-  ext: string[];
+interface CancelToken {
+  readonly aborted: boolean;
+  onAbort(fn: () => void): () => void;
+  throwIfAborted(): void;
 }
 
-/** (status, progress 0..1) - either may be null for "no change". */
-export type Send = (status: string | null, progress: number | null) => void;
-
-interface GithubAsset {
-  name: string;
-  browser_download_url: string;
-}
-interface GithubRelease {
-  tag_name?: string;
-  draft?: boolean;
-  prerelease?: boolean;
-  assets?: GithubAsset[];
-}
-
-export function binDir(): string {
-  const base = process.env.LOCALAPPDATA || os.homedir();
-  return path.join(base, 'Lumen', 'bin');
-}
-export function exePath(): string {
-  return path.join(binDir(), 'lumen.exe');
-}
-export function lancePath(): string {
-  return path.join(binDir(), 'lumenlance.exe');
-}
-export function isHere(): boolean {
-  return fs.existsSync(exePath());
-}
-
-// --- bundled LLVM toolchain -------------------------------------------------
-
-/** %LOCALAPPDATA%\Lumen\llvm - the dir the compiler scans for clang/lld. */
-export function llvmDir(): string {
-  const base = process.env.LOCALAPPDATA || os.homedir();
-  return path.join(base, 'Lumen', 'llvm');
-}
-/** True once the bundled toolchain is present (clang.exe is the entry point). */
-export function llvmHere(): boolean {
-  return fs.existsSync(path.join(llvmDir(), 'bin', 'clang.exe'));
-}
-
-/** True when the COFF kernel-driver linker (lld-link.exe) is available in the bundled LLVM. */
-export function driverReady(): boolean {
-  return fs.existsSync(path.join(llvmDir(), 'bin', 'lld-link.exe'));
-}
-
-/** Query the installed lumen.exe version string (e.g. "Lumen 0.79.0"), or null if absent. */
-export function installedVersion(): string | null {
-  if (!isHere()) return null;
-  try {
-    const out = execFileSync(exePath(), ['version'], {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 4000,
-    });
-    return out.trim().split(/\r?\n/)[0] || null;
-  } catch {
-    return null;
+class InstallCanceledError extends Error {
+  constructor() {
+    super('Installation cancelled by user.');
+    this.name = 'InstallCanceledError';
   }
 }
 
-// --- local workspace discovery (offline / developer builds) -----------------
+class CancelSource {
+  private _aborted = false;
+  private listeners = new Set<() => void>();
+  readonly token: CancelToken;
 
-const WORKSPACE_ROOT = path.resolve(__dirname, '..', '..');
-export const LOCAL_TAG = 'local (workspace)';
+  constructor() {
+    const self = this;
+    this.token = {
+      get aborted() {
+        return self._aborted;
+      },
+      onAbort: (fn: () => void) => {
+        if (this._aborted) {
+          fn();
+          return () => {};
+        }
+        this.listeners.add(fn);
+        return () => {
+          this.listeners.delete(fn);
+        };
+      },
+      throwIfAborted: () => {
+        if (this._aborted) throw new InstallCanceledError();
+      },
+    };
+  }
+
+  get aborted(): boolean {
+    return this._aborted;
+  }
+
+  abort(): void {
+    if (this._aborted) return;
+    this._aborted = true;
+    for (const fn of this.listeners) {
+      try {
+        fn();
+      } catch {
+        // ignore listener cleanup errors
+      }
+    }
+    this.listeners.clear();
+  }
+}
+
+let activeCancel: CancelSource | null = null;
+
+export function cancelActiveInstall(): void {
+  if (activeCancel) activeCancel.abort();
+}
+
+export function localAppData(): string {
+  return process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+}
+
+export function rootDir(): string {
+  return path.join(localAppData(), 'Lumen');
+}
+
+export function binDir(): string {
+  return path.join(rootDir(), 'bin');
+}
+
+export function exePath(): string {
+  return path.join(binDir(), 'lumen.exe');
+}
+
+export function lancePath(): string {
+  return path.join(binDir(), 'lumenlance.exe');
+}
+
+export function llvmDir(): string {
+  return path.join(rootDir(), 'llvm');
+}
+
+async function exists(p: string): Promise<boolean> {
+  try {
+    await fsp.access(p, fs.constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function existsSyncFast(p: string): boolean {
+  try {
+    return fs.existsSync(p);
+  } catch {
+    return false;
+  }
+}
+
+function workspaceRoots(): string[] {
+  const candidates = [
+    path.resolve(__dirname, '..', '..'),
+    path.resolve(__dirname, '..', '..', '..'),
+    process.cwd(),
+    path.dirname(process.cwd()),
+  ];
+  const seen = new Set<string>();
+  const valid: string[] = [];
+  for (const c of candidates) {
+    const norm = path.resolve(c);
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    if (
+      existsSyncFast(path.join(norm, 'Lumen')) ||
+      existsSyncFast(path.join(norm, 'Lumenlance')) ||
+      existsSyncFast(path.join(norm, 'Lumen_lang'))
+    ) {
+      valid.push(norm);
+    }
+  }
+  return valid;
+}
+
+function parseVsixVersion(filename: string): [number, number, number] {
+  const m = filename.match(/lumen-lang-(\d+)\.(\d+)\.(\d+)\.vsix$/i);
+  if (!m) return [0, 0, 0];
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+function compareVsixDesc(a: string, b: string): number {
+  const va = parseVsixVersion(a);
+  const vb = parseVsixVersion(b);
+  for (let i = 0; i < 3; i++) {
+    if (vb[i] !== va[i]) return vb[i] - va[i];
+  }
+  return b.localeCompare(a);
+}
 
 export function localLumenExe(): string | null {
-  const rel = path.join(WORKSPACE_ROOT, 'Lumen', 'compiler', 'target', 'release', 'lumen.exe');
-  if (fs.existsSync(rel)) return rel;
-  const dbg = path.join(WORKSPACE_ROOT, 'Lumen', 'compiler', 'target', 'debug', 'lumen.exe');
-  if (fs.existsSync(dbg)) return dbg;
+  for (const root of workspaceRoots()) {
+    for (const profile of ['release', 'debug']) {
+      const p = path.join(root, 'Lumen', 'compiler', 'target', profile, 'lumen.exe');
+      if (existsSyncFast(p)) return p;
+    }
+  }
   return null;
 }
 
 export function localLanceExe(): string | null {
-  const rel = path.join(WORKSPACE_ROOT, 'Lumenlance', 'server', 'target', 'release', 'lumenlance.exe');
-  if (fs.existsSync(rel)) return rel;
-  const bundled = path.join(WORKSPACE_ROOT, 'Lumen_lang', 'server', 'lumenlance.exe');
-  if (fs.existsSync(bundled)) return bundled;
+  for (const root of workspaceRoots()) {
+    for (const profile of ['release', 'debug']) {
+      const p = path.join(root, 'Lumenlance', 'server', 'target', profile, 'lumenlance.exe');
+      if (existsSyncFast(p)) return p;
+    }
+  }
   return null;
 }
 
 export function localExtVsix(): string | null {
-  const extDir = path.join(WORKSPACE_ROOT, 'Lumen_lang');
-  if (!fs.existsSync(extDir)) return null;
-  try {
-    const vsixes = fs
-      .readdirSync(extDir)
-      .filter((f) => f.endsWith('.vsix'))
-      .sort()
-      .reverse();
-    return vsixes.length > 0 ? path.join(extDir, vsixes[0]) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function localLlvmSource(): { kind: 'dir' | 'zip'; path: string } | null {
-  const distDir = path.join(WORKSPACE_ROOT, 'lumen-llvm', 'dist');
-  if (!fs.existsSync(distDir)) return null;
-  try {
-    const entries = fs.readdirSync(distDir);
-    for (const name of entries) {
-      const full = path.join(distDir, name);
-      if (
-        fs.statSync(full).isDirectory() &&
-        fs.existsSync(path.join(full, 'bin', 'clang.exe'))
-      ) {
-        return { kind: 'dir', path: full };
-      }
+  for (const root of workspaceRoots()) {
+    const dir = path.join(root, 'Lumen_lang');
+    try {
+      const files = fs
+        .readdirSync(dir)
+        .filter((f) => /^lumen-lang-.*\.vsix$/i.test(f))
+        .sort(compareVsixDesc);
+      if (files.length > 0) return path.join(dir, files[0]);
+    } catch {
+      // ignore unreadable directory
     }
-    const zip = entries.find((f) => f.endsWith('-x86_64-windows-gnu.zip'));
-    if (zip) return { kind: 'zip', path: path.join(distDir, zip) };
-  } catch {
-    /* ignore */
   }
   return null;
 }
 
-export function hasLocalWorkspace(): boolean {
-  return localLumenExe() !== null;
-}
-
-// Resolve VS Code's code.cmd: known install dirs first, then PATH.
-let codeCmd: string | null | undefined; // undefined = not probed yet
-
-function findCode(): string | null {
-  if (codeCmd !== undefined) return codeCmd;
-  const la = process.env.LOCALAPPDATA || '';
-  const pf = process.env.ProgramFiles || 'C:\\Program Files';
-  const cands = [
-    path.join(la, 'Programs', 'Microsoft VS Code', 'bin', 'code.cmd'),
-    path.join(pf, 'Microsoft VS Code', 'bin', 'code.cmd'),
-    path.join(la, 'Programs', 'Microsoft VS Code Insiders', 'bin', 'code-insiders.cmd'),
-  ];
-  for (const c of cands) {
-    if (fs.existsSync(c)) return (codeCmd = c);
+export function localLlvmSource(): { kind: 'zip' | 'dir'; path: string } | null {
+  for (const root of workspaceRoots()) {
+    const zip = path.join(root, 'lumen-llvm', 'dist', LLVM_ASSET);
+    if (existsSyncFast(zip)) return { kind: 'zip', path: zip };
+    const dir = path.join(root, 'lumen-llvm', 'dist', 'lumen-llvm');
+    if (existsSyncFast(path.join(dir, 'bin', 'clang.exe'))) return { kind: 'dir', path: dir };
   }
-  // last resort: rely on PATH (shell needed to resolve .cmd)
-  for (const c of ['code.cmd', 'code']) {
-    try {
-      execFileSync(c, ['--version'], { stdio: 'ignore', windowsHide: true, shell: true });
-      return (codeCmd = c);
-    } catch {
-      /* next */
-    }
-  }
-  return (codeCmd = null);
+  return null;
 }
 
-/** Is the VS Code CLI available? Gates the extension option. */
-export function hasCode(): boolean {
-  return findCode() !== null;
-}
-
-// --- HTTP helpers -----------------------------------------------------------
-
-function getJson<T>(url: string, hops = 0): Promise<T> {
-  return new Promise((resolve, reject) => {
-    if (hops > 5) {
-      reject(new Error(`too many redirects for ${url}`));
-      return;
-    }
-    https
-      .get(url, { headers: { 'User-Agent': UA, Accept: 'application/vnd.github+json' } }, (res) => {
-        const code = res.statusCode ?? 0;
-        if (code >= 300 && code < 400 && res.headers.location) {
-          res.resume();
-          resolve(getJson<T>(res.headers.location, hops + 1));
-          return;
-        }
-        if (code !== 200) {
-          res.resume();
-          reject(new Error(`GitHub API ${code} for ${url}`));
-          return;
-        }
-        let body = '';
-        res.setEncoding('utf8');
-        res.on('data', (c) => (body += c));
-        res.on('end', () => {
-          try {
-            resolve(JSON.parse(body) as T);
-          } catch (e) {
-            reject(e as Error);
-          }
-        });
-      })
-      .on('error', reject);
-  });
-}
-
-function download(url: string, onProgress?: (p: number) => void, hops = 0): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    if (hops > 5) {
-      reject(new Error(`too many redirects for ${url}`));
-      return;
-    }
-    https
-      .get(url, { headers: { 'User-Agent': UA } }, (res) => {
-        const code = res.statusCode ?? 0;
-        if (code >= 300 && code < 400 && res.headers.location) {
-          res.resume();
-          resolve(download(res.headers.location, onProgress, hops + 1));
-          return;
-        }
-        if (code !== 200) {
-          res.resume();
-          reject(new Error(`download ${code}: ${url}`));
-          return;
-        }
-        const total = parseInt((res.headers['content-length'] as string) || '0', 10);
-        const chunks: Buffer[] = [];
-        let got = 0;
-        res.on('data', (c: Buffer) => {
-          chunks.push(c);
-          got += c.length;
-          if (total > 0 && onProgress) onProgress(got / total);
-        });
-        res.on('end', () => resolve(Buffer.concat(chunks)));
-        res.on('error', reject);
-      })
-      .on('error', reject);
-  });
-}
-
-// --- release discovery ------------------------------------------------------
-
-async function releases(repo: string): Promise<string[]> {
-  try {
-    const arr = await getJson<GithubRelease[]>(
-      `https://api.github.com/repos/${repo}/releases?per_page=30`
-    );
-    if (Array.isArray(arr)) {
-      return arr
-        .filter((r) => !r.draft) // drafts have no public download -> would 404
-        .map((r) => r.tag_name)
-        .filter((t): t is string => Boolean(t));
-    }
-  } catch {
-    /* offline / rate-limited */
-  }
-  return [];
-}
-
-export async function versionLists(): Promise<VersionLists> {
-  const [a, b] = await Promise.all([releases(LUMEN_REPO), releases(EXT_REPO)]);
-  const local = hasLocalWorkspace();
-  // De-dupe against the synthetic 'latest' entry in case a repo literally tags a
-  // release "latest" (otherwise it'd appear twice in the dropdown).
-  const withLatest = (tags: string[], hasLocal: boolean): string[] => [
-    ...(hasLocal ? [LOCAL_TAG] : []),
-    'latest',
-    ...tags.filter((t) => t !== 'latest' && t !== LOCAL_TAG),
-  ];
+export function localWorkspaceDetails(): LocalWorkspaceDetails {
   return {
-    lumen: withLatest(a, local),
-    ext: withLatest(b, localExtVsix() !== null),
+    compiler: Boolean(localLumenExe()),
+    lance: Boolean(localLanceExe()),
+    ext: Boolean(localExtVsix()),
+    llvm: Boolean(localLlvmSource()),
   };
 }
 
-async function assetUrl(
+export function hasLocalWorkspace(): boolean {
+  const d = localWorkspaceDetails();
+  return d.compiler || d.lance || d.ext || d.llvm;
+}
+
+export async function llvmHere(): Promise<boolean> {
+  const b = path.join(llvmDir(), 'bin');
+  const [hasClang, hasLld, hasLdLld] = await Promise.all([
+    exists(path.join(b, 'clang.exe')),
+    exists(path.join(b, 'lld.exe')),
+    exists(path.join(b, 'ld.lld.exe')),
+  ]);
+  return hasClang && (hasLld || hasLdLld);
+}
+
+export async function driverReady(): Promise<boolean> {
+  return exists(path.join(llvmDir(), 'bin', 'lld-link.exe'));
+}
+
+export async function cudaReady(): Promise<boolean> {
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  return exists(path.join(sysRoot, 'System32', 'nvcuda.dll'));
+}
+
+function runCommandAsync(
+  cmd: string,
+  args: string[],
+  timeoutMs = 3000,
+  token?: CancelToken,
+): Promise<{ ok: boolean; stdout: string; stderr: string; code: number | null }> {
+  return new Promise((resolve) => {
+    if (token?.aborted) {
+      resolve({ ok: false, stdout: '', stderr: 'cancelled', code: null });
+      return;
+    }
+
+    const child = spawn(cmd, args, {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+
+    const finish = (ok: boolean, code: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unsub();
+      resolve({ ok, stdout, stderr, code });
+    };
+
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        // ignore
+      }
+      finish(false, null);
+    }, timeoutMs);
+
+    const unsub = token
+      ? token.onAbort(() => {
+          try {
+            child.kill();
+          } catch {
+            // ignore
+          }
+          finish(false, null);
+        })
+      : () => {};
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.on('error', () => finish(false, null));
+    child.on('close', (code) => finish(code === 0, code));
+  });
+}
+
+export async function installedVersion(): Promise<string | null> {
+  if (!(await exists(exePath()))) return null;
+  const r = await runCommandAsync(exePath(), ['--version'], 1800);
+  if (!r.ok) return null;
+  const line = r.stdout.trim().split(/\r?\n/)[0];
+  return line || null;
+}
+
+export async function hasCode(): Promise<boolean> {
+  const r = await runCommandAsync('cmd.exe', ['/c', 'code', '--version'], 2000);
+  return r.ok;
+}
+
+function readUserPathAsync(): Promise<string> {
+  return new Promise((resolve) => {
+    execFile(
+      'reg',
+      ['query', 'HKCU\\Environment', '/v', 'Path'],
+      { windowsHide: true, timeout: 1500 },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve(process.env.PATH || '');
+          return;
+        }
+        const m = stdout.match(/Path\s+REG_(?:EXPAND_)?SZ\s+(.*)$/m);
+        resolve(m ? m[1].trim() : process.env.PATH || '');
+      },
+    );
+  });
+}
+
+export async function isOnPath(): Promise<boolean> {
+  const target = binDir().toLowerCase();
+  const userPath = await readUserPathAsync();
+  return userPath
+    .split(';')
+    .map((s) => s.trim().toLowerCase())
+    .includes(target);
+}
+
+function setUserPath(nextPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ps = `
+[Environment]::SetEnvironmentVariable('Path', $env:LUMEN_NEW_PATH, 'User')
+Add-Type -Namespace Win32 -Name Native -MemberDefinition '[DllImport("user32.dll", SetLastError=true, CharSet=CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'
+$r = [UIntPtr]::Zero
+[Win32.Native]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'Environment', 2, 2000, [ref]$r) | Out-Null
+`;
+    const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+      windowsHide: true,
+      env: { ...process.env, LUMEN_NEW_PATH: nextPath },
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`PATH update failed (exit ${code})`));
+    });
+  });
+}
+
+async function addToPath(): Promise<void> {
+  const current = await readUserPathAsync();
+  const entries = current
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const target = binDir();
+  if (!entries.some((e) => e.toLowerCase() === target.toLowerCase())) {
+    await setUserPath([...entries, target].join(';'));
+  }
+}
+
+async function removeFromPath(): Promise<void> {
+  const current = await readUserPathAsync();
+  const entries = current
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const target = binDir().toLowerCase();
+  const next = entries.filter((e) => e.toLowerCase() !== target);
+  if (next.length !== entries.length) {
+    await setUserPath(next.join(';'));
+  }
+}
+
+function getGithubToken(): string | null {
+  const tok = (process.env.LUMEN_GITHUB_TOKEN || process.env.GITHUB_TOKEN || '').trim();
+  return tok.length > 0 ? tok : null;
+}
+
+function buildGithubHeaders(accept = 'application/vnd.github+json'): Record<string, string> {
+  const headers: Record<string, string> = {
+    'User-Agent': 'LumenInstaller/1.5.0',
+    Accept: accept,
+  };
+  const tok = getGithubToken();
+  if (tok) headers.Authorization = `Bearer ${tok}`;
+  return headers;
+}
+
+class HttpStatusError extends Error {
+  constructor(
+    public readonly statusCode: number,
+    public readonly url: string,
+  ) {
+    super(`HTTP ${statusCode}`);
+    this.name = 'HttpStatusError';
+  }
+}
+
+function requestWithRedirects(
+  url: string,
+  accept: string,
+  timeoutMs: number,
+  token?: CancelToken,
+  maxRedirects = 5,
+): Promise<{ res: http.IncomingMessage; cleanup: () => void }> {
+  return new Promise((resolve, reject) => {
+    if (token?.aborted) {
+      reject(new InstallCanceledError());
+      return;
+    }
+
+    const isGithubHost = /^https:\/\/(api\.github\.com|github\.com|objects\.githubusercontent\.com)\//i.test(
+      url,
+    );
+    const headers: Record<string, string> = isGithubHost
+      ? buildGithubHeaders(accept)
+      : { 'User-Agent': 'LumenInstaller/1.5.0', Accept: accept };
+
+    const client = url.startsWith('http://') ? http : https;
+    const req = client.get(
+      url,
+      {
+        headers,
+        agent: client === https ? TLS_AGENT : undefined,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const code = res.statusCode ?? 0;
+        if ([301, 302, 303, 307, 308].includes(code) && res.headers.location && maxRedirects > 0) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, url).toString();
+          unsub();
+          requestWithRedirects(nextUrl, accept, timeoutMs, token, maxRedirects - 1).then(
+            resolve,
+            reject,
+          );
+          return;
+        }
+        if (code !== 200) {
+          res.resume();
+          unsub();
+          reject(new HttpStatusError(code, url));
+          return;
+        }
+        resolve({ res, cleanup: unsub });
+      },
+    );
+
+    const unsub = token
+      ? token.onAbort(() => {
+          req.destroy(new InstallCanceledError());
+        })
+      : () => {};
+
+    req.on('timeout', () => {
+      req.destroy(new Error(`Request timed out after ${timeoutMs}ms`));
+    });
+    req.on('error', (err) => {
+      unsub();
+      reject(err);
+    });
+  });
+}
+
+async function getJson<T>(url: string, timeoutMs = 4500): Promise<T> {
+  const { res, cleanup } = await requestWithRedirects(
+    url,
+    'application/vnd.github+json',
+    timeoutMs,
+  );
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    res.setEncoding('utf8');
+    res.on('data', (chunk) => {
+      raw += chunk;
+    });
+    res.on('end', () => {
+      cleanup();
+      try {
+        resolve(JSON.parse(raw) as T);
+      } catch (e) {
+        reject(e);
+      }
+    });
+    res.on('error', (err) => {
+      cleanup();
+      reject(err);
+    });
+  });
+}
+
+interface GithubRelease {
+  tag_name?: string;
+  assets?: Array<{ name?: string; browser_download_url?: string; url?: string; size?: number }>;
+}
+
+async function fetchRepoTags(repo: string): Promise<{ tags: string[]; privateOrOffline: boolean }> {
+  try {
+    const list = await getJson<Array<{ tag_name?: string }>>(
+      `https://api.github.com/repos/${repo}/releases?per_page=15`,
+      4500,
+    );
+    const tags = list.map((r) => r.tag_name).filter((t): t is string => Boolean(t));
+    return { tags, privateOrOffline: false };
+  } catch (err) {
+    const isPrivateOrMissing =
+      err instanceof HttpStatusError && [401, 403, 404].includes(err.statusCode);
+    return {
+      tags: [],
+      privateOrOffline: isPrivateOrMissing || !(err instanceof HttpStatusError),
+    };
+  }
+}
+
+async function checkLlvmRemote(): Promise<boolean> {
+  try {
+    const rel = await getJson<GithubRelease>(
+      `https://api.github.com/repos/${LLVM_REPO}/releases/tags/${encodeURIComponent(LLVM_TAG)}`,
+      4500,
+    );
+    return Boolean(rel.assets?.some((a) => a.name === LLVM_ASSET));
+  } catch {
+    return false;
+  }
+}
+
+export async function probeLocal(): Promise<LocalProbeResult> {
+  const details = localWorkspaceDetails();
+  const [
+    here,
+    lancePresent,
+    vscodePresent,
+    hasLlvm,
+    hasDriver,
+    hasCuda,
+    pathReady,
+    ver,
+  ] = await Promise.all([
+    exists(exePath()),
+    exists(lancePath()),
+    hasCode(),
+    llvmHere(),
+    driverReady(),
+    cudaReady(),
+    isOnPath(),
+    installedVersion(),
+  ]);
+
+  return {
+    here,
+    lancePresent,
+    hasCode: vscodePresent,
+    llvmHere: hasLlvm,
+    driverReady: hasDriver,
+    cudaReady: hasCuda,
+    onPath: pathReady,
+    installedVersion: ver,
+    localWorkspace: details.compiler || details.lance || details.ext || details.llvm,
+    localDetails: details,
+    binDir: binDir(),
+  };
+}
+
+export async function fetchReleases(): Promise<ReleaseInfo> {
+  const hasLocal = hasLocalWorkspace();
+  const [lumenRes, extRes, llvmAvail] = await Promise.all([
+    fetchRepoTags(LUMEN_REPO),
+    fetchRepoTags(EXT_REPO),
+    checkLlvmRemote(),
+  ]);
+
+  const lumenTags = [...lumenRes.tags];
+  const extTags = [...extRes.tags];
+
+  const privateOrOffline =
+    (lumenTags.length === 0 && lumenRes.privateOrOffline) ||
+    (extTags.length === 0 && extRes.privateOrOffline);
+
+  if (lumenTags.length === 0) lumenTags.push('latest');
+  if (extTags.length === 0) extTags.push('latest');
+
+  if (hasLocal) {
+    lumenTags.unshift(LOCAL_TAG);
+    extTags.unshift(LOCAL_TAG);
+  }
+
+  return {
+    versions: { lumen: lumenTags, ext: extTags },
+    privateOrOffline,
+    hasToken: Boolean(getGithubToken()),
+    llvmAvailableRemote: llvmAvail || Boolean(localLlvmSource()),
+  };
+}
+
+export async function probe(): Promise<ProbeResult> {
+  const [local, rel] = await Promise.all([probeLocal(), fetchReleases()]);
+  return {
+    ...local,
+    versions: rel.versions,
+    privateOrOffline: rel.privateOrOffline,
+    hasToken: rel.hasToken,
+  };
+}
+
+async function resolveAssetUrl(
   repo: string,
   tag: string,
-  predicate: (a: GithubAsset) => boolean
-): Promise<string | null> {
-  const api =
-    !tag || tag === 'latest'
+  match: (name: string) => boolean,
+): Promise<{ url: string; name: string; size?: number }> {
+  const endpoint =
+    tag === 'latest'
       ? `https://api.github.com/repos/${repo}/releases/latest`
-      : `https://api.github.com/repos/${repo}/releases/tags/${tag}`;
-  const rel = await getJson<GithubRelease>(api);
-  const hit = (rel.assets ?? []).find(predicate);
-  return hit ? hit.browser_download_url : null;
-}
+      : `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`;
 
-// --- Windows PATH (HKCU\Environment) ---------------------------------------
-
-function readUserPath(): string {
+  let rel: GithubRelease;
   try {
-    const out = execFileSync('reg', ['query', 'HKCU\\Environment', '/v', 'Path'], {
-      encoding: 'utf8',
-      windowsHide: true,
-    });
-    for (const line of out.split(/\r?\n/)) {
-      const m = line.match(/REG_(?:EXPAND_)?SZ\s+(.*)$/);
-      if (m) return m[1].trim();
+    rel = await getJson<GithubRelease>(endpoint, 6000);
+  } catch (err) {
+    if (err instanceof HttpStatusError && [401, 403, 404].includes(err.statusCode)) {
+      throw new Error(
+        `GitHub repository ${repo} (${tag}) is currently private or unavailable (HTTP ${err.statusCode}). Select "${LOCAL_TAG}" or set LUMEN_GITHUB_TOKEN.`,
+      );
     }
-  } catch {
-    /* key may not exist yet */
+    throw err;
   }
-  return '';
-}
 
-function writeUserPath(val: string): void {
-  execFileSync(
-    'reg',
-    ['add', 'HKCU\\Environment', '/v', 'Path', '/t', 'REG_EXPAND_SZ', '/d', val, '/f'],
-    { windowsHide: true }
-  );
-  broadcastEnv();
-}
-
-function broadcastEnv(): void {
-  const ps =
-    "$s='[DllImport(\"user32.dll\",SetLastError=true)]public static extern System.IntPtr " +
-    'SendMessageTimeout(System.IntPtr hWnd,uint Msg,System.IntPtr wParam,string lParam,uint flags,uint timeout,out System.IntPtr res);\';' +
-    "$t=Add-Type -MemberDefinition $s -Name Env -Namespace W -PassThru;$r=[System.IntPtr]::Zero;" +
-    "[void]$t::SendMessageTimeout([System.IntPtr]0xffff,0x1A,[System.IntPtr]::Zero,'Environment',2,5000,[ref]$r)";
-  try {
-    execFileSync('powershell', ['-NoProfile', '-Command', ps], { windowsHide: true });
-  } catch {
-    /* best effort */
+  const asset = rel.assets?.find((a) => a.name && match(a.name));
+  if (!asset || (!asset.browser_download_url && !asset.url)) {
+    throw new Error(`Asset not found in ${repo} (${tag}).`);
   }
+  return {
+    // Private repo assets work reliably through API `url` with `Accept: application/octet-stream` when authenticated,
+    // and public assets stream cleanly through `browser_download_url`.
+    url: getGithubToken() && asset.url ? asset.url : asset.browser_download_url || asset.url!,
+    name: asset.name!,
+    size: asset.size,
+  };
 }
 
-function pathAdd(dir: string): void {
-  const cur = readUserPath();
-  if (cur.split(';').some((p) => p.trim().toLowerCase() === dir.toLowerCase())) return;
-  const next = cur ? `${cur.replace(/;+$/, '')};${dir}` : dir;
-  writeUserPath(next);
+interface DownloadStats {
+  downloaded: number;
+  total: number;
 }
 
-function pathDel(dir: string): void {
-  const cur = readUserPath();
-  const kept = cur.split(';').filter((p) => p && p.trim().toLowerCase() !== dir.toLowerCase());
-  writeUserPath(kept.join(';'));
-}
+async function streamDownload(
+  url: string,
+  destPath: string,
+  token: CancelToken,
+  onDelta: (downloaded: number, totalKnown: number, prevTotal: number) => void,
+): Promise<void> {
+  await fsp.mkdir(path.dirname(destPath), { recursive: true });
+  const tmpPath = `${destPath}.part`;
+  const { res, cleanup } = await requestWithRedirects(url, 'application/octet-stream', 30_000, token);
 
-// --- LLVM toolchain install -------------------------------------------------
+  const totalKnown = Number(res.headers['content-length'] || 0);
+  let downloaded = 0;
 
-/**
- * Download + extract the packaged LLVM/clang toolchain into %LOCALAPPDATA%\Lumen\llvm.
- * Progress is reported over `send` on the [p0, p1] slice of the overall bar so
- * it composes with the lumen.exe download. Returns a one-line status line.
- */
-function ensureLldLink(dest: string): void {
-  const lldLink = path.join(dest, 'bin', 'lld-link.exe');
-  const ldLld = path.join(dest, 'bin', 'ld.lld.exe');
-  if (!fs.existsSync(lldLink) && fs.existsSync(ldLld)) {
-    try {
-      fs.copyFileSync(ldLld, lldLink);
-    } catch {
-      /* best effort */
-    }
-  }
-}
+  return new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(tmpPath);
+    let settled = false;
 
-export async function installLlvm(tag: string, send: Send, p0 = 0, p1 = 1): Promise<string> {
-  const span = p1 - p0;
-  const localSrc = localLlvmSource();
-  if (tag === LOCAL_TAG && localSrc) {
-    send('Installing local LLVM toolchain\u2026', p0 + span * 0.2);
-    const dest = llvmDir();
-    if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    if (localSrc.kind === 'dir') {
-      fs.cpSync(localSrc.path, dest, { recursive: true });
-    } else {
-      const stamp = Date.now();
-      const tmpOut = path.join(os.tmpdir(), `lumen-llvm-${stamp}-x`);
+    const fail = async (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      unsub();
+      out.destroy();
       try {
-        extractZip(localSrc.path, tmpOut);
-        const root = findLlvmRoot(tmpOut) ?? tmpOut;
-        fs.renameSync(root, dest);
-      } finally {
-        try {
-          fs.rmSync(tmpOut, { recursive: true, force: true });
-        } catch {
-          /* ignore */
-        }
+        await fsp.rm(tmpPath, { force: true });
+      } catch {
+        // ignore
       }
-    }
-    ensureLldLink(dest);
-    if (!llvmHere()) throw new Error('local toolchain copied but clang.exe is missing');
-    send(null, p1);
-    return 'Native compiler installed from local workspace (clang + ld.lld + lld-link)';
-  }
+      reject(err);
+    };
 
-  send('Finding native compiler\u2026', p0);
-  // Resolve the toolchain asset from its own repo/release. Match the asset by
-  // suffix so a versioned filename (e.g. lumen-llvm-<llvmver>-x86_64-...zip)
-  // still resolves; fall back to the tagged download URL, then latest.
-  let url = await assetUrl(LLVM_REPO, LLVM_TAG, (a) => a.name === LLVM_ASSET || a.name.endsWith('-x86_64-windows-gnu.zip'));
-  if (!url) url = `https://github.com/${LLVM_REPO}/releases/download/${LLVM_TAG}/${LLVM_ASSET}`;
+    const unsub = token.onAbort(() => {
+      res.destroy(new InstallCanceledError());
+      fail(new InstallCanceledError());
+    });
 
-  send('Downloading native compiler (~80 MB)\u2026', p0 + span * 0.02);
-  const bytes = await download(url, (p) => send(null, p0 + span * (0.02 + p * 0.78)));
-  if (!bytes || bytes.length === 0) throw new Error('empty LLVM download');
+    res.on('data', (chunk: Buffer) => {
+      downloaded += chunk.length;
+      onDelta(chunk.length, totalKnown, downloaded);
+    });
 
-  // Stage zip -> extract to temp -> atomically swap into place, so a failed
-  // extraction never leaves a half-populated toolchain the compiler would try.
-  send('Extracting toolchain\u2026', p0 + span * 0.82);
-  const stamp = Date.now();
-  const tmpZip = path.join(os.tmpdir(), `lumen-llvm-${stamp}.zip`);
-  const tmpOut = path.join(os.tmpdir(), `lumen-llvm-${stamp}-x`);
-  fs.writeFileSync(tmpZip, bytes);
-  try {
-    extractZip(tmpZip, tmpOut);
-    // The zip has one top-level folder whose name carries the LLVM version
-    // (e.g. lumen-llvm-llvmorg-21.1.6-x86_64-windows-gnu), so don't assume a
-    // fixed name: find wherever bin/clang.exe actually landed and treat its
-    // grandparent as the toolchain root. Falls back to tmpOut if the zip has
-    // no wrapper folder.
-    const root = findLlvmRoot(tmpOut) ?? tmpOut;
-    const dest = llvmDir();
-    send('Installing toolchain\u2026', p0 + span * 0.95);
-    if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.renameSync(root, dest);
-    ensureLldLink(dest);
-  } finally {
-    try {
-      fs.rmSync(tmpZip, { force: true });
-      fs.rmSync(tmpOut, { recursive: true, force: true });
-    } catch {
-      /* best effort */
-    }
-  }
+    res.on('error', (err) => fail(err));
+    out.on('error', (err) => fail(err));
+    out.on('finish', async () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      unsub();
+      try {
+        await fsp.rename(tmpPath, destPath);
+        resolve();
+      } catch (err) {
+        reject(err);
+      }
+    });
 
-  if (!llvmHere()) throw new Error('toolchain extracted but clang.exe is missing');
-  send(null, p1);
-  return 'Native compiler installed (lumen build + Windows .sys driver linker ready)';
+    res.pipe(out);
+  });
 }
 
-/** Extract a .zip to outDir via PowerShell Expand-Archive (always present on
- *  Windows 10+): no third-party dependency, no bundled unzip binary. */
-function extractZip(zip: string, outDir: string): void {
-  fs.mkdirSync(outDir, { recursive: true });
-  execFileSync(
+async function copyFileStreaming(src: string, dest: string, token: CancelToken): Promise<void> {
+  token.throwIfAborted();
+  await fsp.mkdir(path.dirname(dest), { recursive: true });
+  const tmp = `${dest}.tmp`;
+  await fsp.copyFile(src, tmp);
+  token.throwIfAborted();
+  await fsp.rename(tmp, dest);
+}
+
+async function copyDirRecursive(src: string, dest: string, token: CancelToken): Promise<void> {
+  token.throwIfAborted();
+  await fsp.mkdir(dest, { recursive: true });
+  const entries = await fsp.readdir(src, { withFileTypes: true });
+  for (const entry of entries) {
+    token.throwIfAborted();
+    const s = path.join(src, entry.name);
+    const d = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      await copyDirRecursive(s, d, token);
+    } else {
+      await fsp.copyFile(s, d);
+    }
+  }
+}
+
+async function extractZipFast(zipPath: string, outDir: string, token: CancelToken): Promise<void> {
+  token.throwIfAborted();
+  await fsp.mkdir(outDir, { recursive: true });
+
+  // Built-in Windows bsdtar (Windows 10 1803+ / Windows 11) is 5-10x faster than PowerShell Expand-Archive.
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  const tarExe = path.join(sysRoot, 'System32', 'tar.exe');
+  if (await exists(tarExe)) {
+    const r = await runCommandAsync(tarExe, ['-xf', zipPath, '-C', outDir], 180_000, token);
+    token.throwIfAborted();
+    if (r.ok) return;
+  }
+
+  // Fallback: PowerShell Expand-Archive
+  const r = await runCommandAsync(
     'powershell',
     [
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${outDir}' -Force`,
+      `Expand-Archive -Path '${zipPath.replace(/'/g, "''")}' -DestinationPath '${outDir.replace(/'/g, "''")}' -Force`,
     ],
-    { windowsHide: true, stdio: 'ignore' }
+    240_000,
+    token,
   );
+  token.throwIfAborted();
+  if (!r.ok) {
+    throw new Error(r.stderr.trim() || 'Failed to extract LLVM toolchain archive.');
+  }
 }
 
-/** Locate the toolchain root inside a freshly-extracted dir by finding
- *  bin/clang.exe (the zip wraps everything in one version-named folder, so we
- *  can't assume a fixed name). Returns the dir that directly contains bin/, or
- *  null if no clang.exe is found within two levels. */
-function findLlvmRoot(base: string): string | null {
-  const hasClang = (d: string) => fs.existsSync(path.join(d, 'bin', 'clang.exe'));
-  if (hasClang(base)) return base;
-  let entries: string[] = [];
-  try {
-    entries = fs.readdirSync(base);
-  } catch {
-    return null;
-  }
-  for (const name of entries) {
-    const child = path.join(base, name);
-    try {
-      if (fs.statSync(child).isDirectory() && hasClang(child)) return child;
-    } catch {
-      /* skip */
+async function normalizeLlvmExtract(stageDir: string, targetDir: string, token: CancelToken): Promise<void> {
+  token.throwIfAborted();
+  let sourceRoot = stageDir;
+  if (!(await exists(path.join(sourceRoot, 'bin', 'clang.exe')))) {
+    const entries = await fsp.readdir(stageDir, { withFileTypes: true });
+    for (const e of entries) {
+      if (e.isDirectory() && (await exists(path.join(stageDir, e.name, 'bin', 'clang.exe')))) {
+        sourceRoot = path.join(stageDir, e.name);
+        break;
+      }
     }
   }
-  return null;
+  await fsp.rm(targetDir, { recursive: true, force: true });
+  await fsp.mkdir(path.dirname(targetDir), { recursive: true });
+  try {
+    await fsp.rename(sourceRoot, targetDir);
+  } catch {
+    await copyDirRecursive(sourceRoot, targetDir, token);
+  }
 }
-
-// --- install / uninstall ----------------------------------------------------
 
 export async function install(
-  opts: { tag?: string; extTag?: string | null; withLlvm?: boolean },
-  send: Send
-): Promise<string> {
-  const tag = opts.tag ?? 'latest';
-  const isLocal = tag === LOCAL_TAG;
-  const isLatest = !tag || tag === 'latest';
-  // When the native toolchain is also requested it dominates the download
-  // (~80 MB vs ~a few MB), so the compiler+server share the first 0.30 of the
-  // bar and LLVM gets [0.30, 0.92]. Without it, the compiler+server use the
-  // historical [0, 0.88] layout unchanged.
-  const llvm = !!opts.withLlvm;
-  const pExe = llvm ? 0.18 : 0.55; // end of lumen.exe download slice
-  const pLance0 = llvm ? 0.19 : 0.57;
-  const pLance1 = llvm ? 0.28 : 0.85;
+  tag: string,
+  extTag: string | null,
+  withLlvm: boolean,
+  emit: (u: ProgressUpdate) => void,
+): Promise<ActionResult> {
+  cancelActiveInstall();
+  const source = new CancelSource();
+  activeCancel = source;
+  const token = source.token;
 
-  let bytes: Buffer;
-  let lance: Buffer | null = null;
+  const tmpRoot = path.join(os.tmpdir(), `lumen-install-${Date.now()}`);
+  const useLocalCore = tag === LOCAL_TAG;
+  const useLocalExt = extTag === LOCAL_TAG;
 
-  if (isLocal) {
-    const localExe = localLumenExe();
-    if (!localExe) throw new Error('no local workspace lumen.exe build found');
-    send('Copying local lumen.exe\u2026', 0.1);
-    bytes = fs.readFileSync(localExe);
-    send(null, pExe);
-    const localLance = localLanceExe();
-    if (localLance) {
-      send('Copying local lumenlance.exe\u2026', pLance0);
-      lance = fs.readFileSync(localLance);
-      send(null, pLance1);
-    }
-  } else {
-    send('Finding release\u2026', 0);
-    let url = await assetUrl(LUMEN_REPO, tag, (a) => a.name === 'lumen.exe');
-    if (!url) {
-      if (isLatest) {
-        url = `https://github.com/${LUMEN_REPO}/releases/latest/download/lumen.exe`;
-      } else {
-        throw new Error(`release ${tag} has no lumen.exe asset`);
-      }
-    }
-
-    send('Downloading lumen.exe\u2026', 0.02);
-    bytes = await download(url, (p) => send(null, p * pExe));
-    if (!bytes || bytes.length === 0) throw new Error('empty download');
-
-    // Lumenlance LSP server. Lives in the extension repo; tracks extTag when set.
-    const lanceTag = opts.extTag ?? 'latest';
-    const lanceIsLatest = !lanceTag || lanceTag === 'latest';
-    send('Downloading lumenlance.exe\u2026', pLance0);
-    try {
-      if (lanceTag === LOCAL_TAG && localLanceExe()) {
-        lance = fs.readFileSync(localLanceExe()!);
-      } else {
-        let lanceUrl = await assetUrl(EXT_REPO, lanceTag, (a) => a.name === 'lumenlance.exe');
-        if (!lanceUrl && lanceIsLatest) {
-          lanceUrl = `https://github.com/${EXT_REPO}/releases/latest/download/lumenlance.exe`;
-        }
-        if (lanceUrl) {
-          lance = await download(lanceUrl, (p) => send(null, pLance0 + p * (pLance1 - pLance0)));
-        }
-      }
-    } catch {
-      /* server is optional: the vsix bundles its own copy */
-    }
-  }
-
-  send('Installing\u2026', pLance1);
-  const dir = binDir();
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(exePath(), bytes);
-  if (lance && lance.length > 0) fs.writeFileSync(lancePath(), lance);
-
-  send('Adding to PATH\u2026', pLance1 + 0.01);
-  pathAdd(dir);
-
-  const ver = installedVersion();
-  const lines = [
-    `Installed ${ver ?? 'Lumen'} to ${dir}`,
-    'Restart your terminal, then run: lumen',
+  const stages: InstallStage[] = [
+    { id: 'prep', label: 'Resolving artifacts', status: 'active' },
+    {
+      id: 'core',
+      label: useLocalCore ? 'Staging local Compiler & LSP' : 'Downloading Compiler & LSP',
+      status: 'pending',
+    },
+    ...(withLlvm
+      ? [
+          {
+            id: 'llvm',
+            label:
+              useLocalCore && localLlvmSource()
+                ? 'Installing local LLVM + lld-link'
+                : 'Installing LLVM native toolchain',
+            status: 'pending' as const,
+          },
+        ]
+      : []),
+    ...(extTag
+      ? [{ id: 'ext', label: 'Installing VS Code extension', status: 'pending' as const }]
+      : []),
+    { id: 'env', label: 'Registering PATH & verifying', status: 'pending' },
   ];
-  if (lance && lance.length > 0) lines.push('Lumenlance language server installed');
 
-  // Optional: the bundled LLVM/clang toolchain, so `lumen build` (native, the
-  // default backend) works with no MSYS2/winget/scoop prerequisite.
-  if (llvm) {
+  const stats: DownloadStats = { downloaded: 0, total: 0 };
+  const startMs = Date.now();
+  let lastEmitMs = 0;
+
+  const setStage = (
+    id: string,
+    status: InstallStage['status'],
+    detail?: string,
+  ): void => {
+    const s = stages.find((x) => x.id === id);
+    if (s) {
+      s.status = status;
+      if (detail !== undefined) s.detail = detail;
+    }
+  };
+
+  const pushProgress = (statusText: string, pct: number, force = false): void => {
+    const now = Date.now();
+    if (!force && now - lastEmitMs < 85) return;
+    lastEmitMs = now;
+    const elapsedSec = Math.max(0.25, (now - startMs) / 1000);
+    const speedBps = stats.downloaded > 0 ? Math.round(stats.downloaded / elapsedSec) : null;
+    emit({
+      status: statusText,
+      progress: Math.min(100, Math.max(0, Math.round(pct))),
+      speedBps,
+      downloadedBytes: stats.downloaded || null,
+      totalBytes: stats.total || null,
+      stages: stages.map((x) => ({ ...x })),
+    });
+  };
+
+  try {
+    pushProgress('Preparing installation...', 4, true);
+    await Promise.all([
+      fsp.mkdir(binDir(), { recursive: true }),
+      fsp.mkdir(tmpRoot, { recursive: true }),
+    ]);
+    token.throwIfAborted();
+
+    // 1. Resolve all needed URLs / local artifacts in parallel
+    let lumenRemote: { url: string; name: string; size?: number } | null = null;
+    let lanceRemote: { url: string; name: string; size?: number } | null = null;
+    let extRemote: { url: string; name: string; size?: number } | null = null;
+    let llvmRemote: { url: string; name: string; size?: number } | null = null;
+
+    const localLumen = useLocalCore ? localLumenExe() : null;
+    const localLance = useLocalCore ? localLanceExe() : null;
+    const localVsix = useLocalExt ? localExtVsix() : null;
+    const localLlvm = useLocalCore ? localLlvmSource() : null;
+
+    if (useLocalCore && !localLumen) {
+      throw new Error(
+        `No local lumen.exe build found in workspace. Build Lumen or choose a GitHub tag.`,
+      );
+    }
+    if (useLocalExt && !localVsix) {
+      throw new Error(`No local lumen-lang-*.vsix found in Lumen_lang/.`);
+    }
+
+    const resolveTasks: Array<Promise<void>> = [];
+    if (!useLocalCore) {
+      resolveTasks.push(
+        resolveAssetUrl(LUMEN_REPO, tag, (n) => n.toLowerCase() === 'lumen.exe').then((r) => {
+          lumenRemote = r;
+          if (r.size) stats.total += r.size;
+        }),
+      );
+      const lanceExtTag = extTag && extTag !== LOCAL_TAG ? extTag : 'latest';
+      resolveTasks.push(
+        resolveAssetUrl(EXT_REPO, lanceExtTag, (n) => n.toLowerCase() === 'lumenlance.exe')
+          .catch(() =>
+            resolveAssetUrl(LUMEN_REPO, tag, (n) => n.toLowerCase() === 'lumenlance.exe'),
+          )
+          .then((r) => {
+            lanceRemote = r;
+            if (r.size) stats.total += r.size;
+          })
+          .catch(() => {
+            // Optional fallback: if tag omitted standalone lumenlance.exe, try workspace/bundled
+            lanceRemote = null;
+          }),
+      );
+    }
+
+    if (withLlvm && !(useLocalCore && localLlvm)) {
+      resolveTasks.push(
+        resolveAssetUrl(LLVM_REPO, LLVM_TAG, (n) => n === LLVM_ASSET).then((r) => {
+          llvmRemote = r;
+          if (r.size) stats.total += r.size;
+        }),
+      );
+    }
+
+    if (extTag && !useLocalExt) {
+      resolveTasks.push(
+        resolveAssetUrl(EXT_REPO, extTag, (n) => n.toLowerCase().endsWith('.vsix')).then((r) => {
+          extRemote = r;
+          if (r.size) stats.total += r.size;
+        }),
+      );
+    }
+
+    await Promise.all(resolveTasks);
+    token.throwIfAborted();
+    setStage('prep', 'done', useLocalCore ? 'Workspace ready' : 'Release resolved');
+    setStage('core', 'active');
+    if (withLlvm) setStage('llvm', 'active');
+    if (extTag) setStage('ext', 'active');
+    pushProgress('Streaming artifacts in parallel...', 12, true);
+
+    const onDownloadDelta = (delta: number) => {
+      stats.downloaded += delta;
+      const ratio = stats.total > 0 ? Math.min(1, stats.downloaded / stats.total) : 0.45;
+      pushProgress('Downloading toolchain...', 12 + ratio * 58);
+    };
+
+    const parallelOps: Array<Promise<void>> = [];
+    let vsixToInstall: string | null = null;
+    let llvmZipToExtract: string | null = null;
+
+    // Compiler
+    if (localLumen) {
+      parallelOps.push(
+        copyFileStreaming(localLumen, exePath(), token).then(() => {
+          setStage('core', localLance ? 'active' : 'done', 'lumen.exe staged');
+        }),
+      );
+    } else if (lumenRemote) {
+      const r: { url: string; name: string } = lumenRemote;
+      parallelOps.push(
+        streamDownload(r.url, exePath(), token, (d) => onDownloadDelta(d)),
+      );
+    }
+
+    // LSP (lumenlance.exe)
+    if (localLance) {
+      parallelOps.push(copyFileStreaming(localLance, lancePath(), token));
+    } else if (lanceRemote) {
+      const r: { url: string; name: string } = lanceRemote;
+      parallelOps.push(
+        streamDownload(r.url, lancePath(), token, (d) => onDownloadDelta(d)),
+      );
+    } else if (localLanceExe()) {
+      parallelOps.push(copyFileStreaming(localLanceExe()!, lancePath(), token));
+    }
+
+    // VS Code extension download
+    if (extTag) {
+      if (localVsix) {
+        vsixToInstall = localVsix;
+      } else if (extRemote) {
+        const r: { url: string; name: string } = extRemote;
+        const dest = path.join(tmpRoot, r.name);
+        vsixToInstall = dest;
+        parallelOps.push(streamDownload(r.url, dest, token, (d) => onDownloadDelta(d)));
+      }
+    }
+
+    // LLVM download or direct local copy
+    if (withLlvm) {
+      if (useLocalCore && localLlvm) {
+        if (localLlvm.kind === 'zip') {
+          llvmZipToExtract = localLlvm.path;
+        } else {
+          parallelOps.push(
+            copyDirRecursive(localLlvm.path, llvmDir(), token).then(() => {
+              setStage('llvm', 'done', 'Local directory copied');
+            }),
+          );
+        }
+      } else if (llvmRemote) {
+        const r: { url: string; name: string } = llvmRemote;
+        const zipDest = path.join(tmpRoot, LLVM_ASSET);
+        llvmZipToExtract = zipDest;
+        parallelOps.push(streamDownload(r.url, zipDest, token, (d) => onDownloadDelta(d)));
+      }
+    }
+
+    await Promise.all(parallelOps);
+    token.throwIfAborted();
+    setStage('core', 'done', lanceRemote || localLance || (await exists(lancePath())) ? 'Compiler + LSP' : 'Compiler');
+    pushProgress('Extracting & integrating components...', 74, true);
+
+    // 2. Post-download steps: Extract LLVM + Install VSIX + Update PATH in parallel!
+    const postOps: Array<Promise<void>> = [];
+
+    if (withLlvm && llvmZipToExtract) {
+      const zipFile = llvmZipToExtract;
+      postOps.push(
+        (async () => {
+          const extractStage = path.join(tmpRoot, 'llvm-extract');
+          setStage('llvm', 'active', 'Extracting with bsdtar...');
+          pushProgress('Extracting LLVM native backend...', 78, true);
+          await extractZipFast(zipFile, extractStage, token);
+          await normalizeLlvmExtract(extractStage, llvmDir(), token);
+          setStage('llvm', 'done', (await driverReady()) ? 'clang + lld-link' : 'clang + ld.lld');
+        })(),
+      );
+    } else if (withLlvm) {
+      setStage('llvm', 'done');
+    }
+
+    if (extTag && vsixToInstall) {
+      const vsixFile = vsixToInstall;
+      postOps.push(
+        (async () => {
+          setStage('ext', 'active', path.basename(vsixFile));
+          const r = await runCommandAsync(
+            'cmd.exe',
+            ['/c', 'code', '--install-extension', vsixFile, '--force'],
+            60_000,
+            token,
+          );
+          if (r.ok) {
+            setStage('ext', 'done', path.basename(vsixFile));
+          } else {
+            setStage('ext', 'skipped', 'VS Code CLI unavailable');
+          }
+        })(),
+      );
+    }
+
+    setStage('env', 'active', 'Updating User PATH');
+    postOps.push(addToPath());
+
+    await Promise.all(postOps);
+    token.throwIfAborted();
+
+    const ver = await installedVersion();
+    setStage('env', 'done', ver || 'Ready');
+    pushProgress('Installation complete', 100, true);
+
+    const installedItems = [
+      ver || 'Lumen compiler',
+      (await exists(lancePath())) ? 'Lumenlance LSP' : null,
+      withLlvm && (await llvmHere()) ? 'LLVM native backend' : null,
+      extTag ? `VS Code ext` : null,
+    ].filter(Boolean);
+
+    return {
+      ok: true,
+      message: `Installed ${installedItems.join(' · ')} to ${binDir()}. Open a new terminal to run \`lumen\`.`,
+    };
+  } catch (err) {
+    if (err instanceof InstallCanceledError || token.aborted) {
+      return {
+        ok: false,
+        canceled: true,
+        message: 'Installation cancelled.',
+      };
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      message: msg,
+    };
+  } finally {
+    activeCancel = null;
     try {
-      const msg = await installLlvm(tag, send, 0.3, 0.92);
-      lines.push(msg);
-    } catch (e) {
-      lines.push(`Native compiler skipped: ${(e as Error).message}`);
+      await fsp.rm(tmpRoot, { recursive: true, force: true });
+    } catch {
+      // ignore cleanup errors
     }
   }
-
-  if (opts.extTag) {
-    send('Installing VS Code extension\u2026', 0.95);
-    try {
-      await installExt(opts.extTag, send);
-      lines.push('VS Code extension installed');
-    } catch (e) {
-      lines.push(`Extension skipped: ${(e as Error).message}`);
-    }
-  }
-
-  send(null, 1);
-  return lines.join('\n');
 }
 
-async function installExt(tag: string, send: Send): Promise<void> {
-  const code = findCode();
-  if (!code) throw new Error('VS Code CLI not found');
-  let vsix: string;
-  if (tag === LOCAL_TAG && localExtVsix()) {
-    vsix = localExtVsix()!;
-    send(null, 0.99);
-  } else {
-    const url = await assetUrl(EXT_REPO, tag, (a) => a.name.endsWith('.vsix'));
-    if (!url) throw new Error('no .vsix asset in that release');
-    const bytes = await download(url, (p) => send(null, 0.95 + p * 0.04));
-    vsix = path.join(os.tmpdir(), 'lumen-lang.vsix');
-    fs.writeFileSync(vsix, bytes);
-  }
-  await new Promise<void>((resolve, reject) => {
-    const cmd = process.env.ComSpec || 'cmd.exe';
-    execFile(
-      cmd,
-      ['/d', '/s', '/c', 'call', code, '--install-extension', vsix, '--force'],
-      { windowsHide: true },
-      (err, _stdout, stderr) =>
-        err ? reject(new Error((stderr || err.message).trim().split('\n')[0])) : resolve()
-    );
-  });
-}
+export async function runDoctor(): Promise<DoctorReport> {
+  const [ver, lancePresent, llvmPresent, driver, cuda, onPath, codeOk] = await Promise.all([
+    installedVersion(),
+    exists(lancePath()),
+    llvmHere(),
+    driverReady(),
+    cudaReady(),
+    isOnPath(),
+    hasCode(),
+  ]);
 
-export function runDoctor(): {
-  compilerVersion: string | null;
-  lancePresent: boolean;
-  llvmPresent: boolean;
-  driverReady: boolean;
-  onPath: boolean;
-} {
-  const dir = binDir();
-  const curPath = readUserPath();
-  const onPath = curPath.split(';').some((p) => p.trim().toLowerCase() === dir.toLowerCase());
   return {
-    compilerVersion: installedVersion(),
-    lancePresent: fs.existsSync(lancePath()),
-    llvmPresent: llvmHere(),
-    driverReady: driverReady(),
+    compilerVersion: ver,
+    lancePresent,
+    llvmPresent,
+    driverReady: driver,
+    cudaReady: cuda,
     onPath,
+    hasCode: codeOk,
+    binDir: binDir(),
   };
 }
 
-export async function uninstall(send: Send): Promise<string> {
-  const dir = binDir();
-  send('Removing from PATH\u2026', 0.2);
+export async function uninstall(emit: (u: ProgressUpdate) => void): Promise<ActionResult> {
+  const stages: InstallStage[] = [
+    { id: 'env', label: 'Removing from User PATH', status: 'active' },
+    { id: 'files', label: 'Removing Lumen toolchain files', status: 'pending' },
+  ];
+  emit({ status: 'Uninstalling Lumen...', progress: 25, stages });
   try {
-    pathDel(dir);
-  } catch {
-    /* ignore */
+    await removeFromPath();
+    stages[0].status = 'done';
+    stages[1].status = 'active';
+    emit({ status: 'Removing files from %LOCALAPPDATA%\\Lumen...', progress: 65, stages: [...stages] });
+    await fsp.rm(rootDir(), { recursive: true, force: true });
+    stages[1].status = 'done';
+    emit({ status: 'Uninstall complete', progress: 100, stages: [...stages] });
+    return {
+      ok: true,
+      message: `Removed ${rootDir()} and cleaned your User PATH.`,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      message: msg,
+    };
   }
-  send('Deleting files\u2026', 0.6);
-  if (fs.existsSync(dir)) {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-  // Also remove the bundled LLVM toolchain (a sibling of bin/ under Lumen\).
-  const llvm = llvmDir();
-  if (fs.existsSync(llvm)) {
-    send('Removing native compiler\u2026', 0.8);
-    fs.rmSync(llvm, { recursive: true, force: true });
-  }
-  // Drop the now-empty Lumen\ parent if nothing else lives there.
-  try {
-    const parent = path.dirname(dir);
-    if (fs.existsSync(parent) && fs.readdirSync(parent).length === 0) fs.rmdirSync(parent);
-  } catch {
-    /* best effort */
-  }
-  send(null, 1);
-  return 'Lumen has been uninstalled.';
+}
+
+export async function openBinDir(target?: string): Promise<boolean> {
+  const dir = target && (await exists(target)) ? target : (await exists(binDir())) ? binDir() : localAppData();
+  const err = await shell.openPath(dir);
+  return err === '';
 }
