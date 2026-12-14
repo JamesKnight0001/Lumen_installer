@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as https from 'https';
 import * as http from 'http';
 import * as os from 'os';
-import { execFile, spawn } from 'child_process';
+import { ChildProcess, execFile, spawn } from 'child_process';
 import { shell } from 'electron';
 import type {
   ActionResult,
@@ -90,6 +90,66 @@ class CancelSource {
 }
 
 let activeCancel: CancelSource | null = null;
+const activeChildren = new Set<ChildProcess>();
+
+function killProcessTree(pid: number | undefined): void {
+  if (!pid || !Number.isFinite(pid)) return;
+  if (process.platform === 'win32') {
+    try {
+      const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+        detached: true,
+      });
+      killer.unref();
+    } catch {
+      // ignore
+    }
+  } else {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function cleanupChildProcesses(): void {
+  for (const child of Array.from(activeChildren)) {
+    killProcessTree(child.pid);
+    try {
+      child.kill();
+    } catch {
+      // ignore
+    }
+  }
+  activeChildren.clear();
+}
+
+export async function stopLumenProcesses(): Promise<void> {
+  if (process.platform !== 'win32') return;
+  for (const img of ['lumenlance.exe', 'lumen.exe']) {
+    await runCommandAsync('taskkill', ['/F', '/T', '/IM', img], 3000);
+  }
+  // Brief poll to ensure Windows releases executable locks cleanly before rm/overwrite.
+  for (let i = 0; i < 6; i++) {
+    const check = await runCommandAsync(
+      'tasklist',
+      ['/NH', '/FI', 'IMAGENAME eq lumen.exe'],
+      1500,
+    );
+    const checkLance = await runCommandAsync(
+      'tasklist',
+      ['/NH', '/FI', 'IMAGENAME eq lumenlance.exe'],
+      1500,
+    );
+    const alive =
+      check.stdout.toLowerCase().includes('lumen.exe') ||
+      checkLance.stdout.toLowerCase().includes('lumenlance.exe');
+    if (!alive) break;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
 
 export function cancelActiveInstall(): void {
   if (activeCancel) activeCancel.abort();
@@ -270,6 +330,7 @@ function runCommandAsync(
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    activeChildren.add(child);
 
     let stdout = '';
     let stderr = '';
@@ -278,12 +339,14 @@ function runCommandAsync(
     const finish = (ok: boolean, code: number | null) => {
       if (settled) return;
       settled = true;
+      activeChildren.delete(child);
       clearTimeout(timer);
       unsub();
       resolve({ ok, stdout, stderr, code });
     };
 
     const timer = setTimeout(() => {
+      killProcessTree(child.pid);
       try {
         child.kill();
       } catch {
@@ -294,6 +357,7 @@ function runCommandAsync(
 
     const unsub = token
       ? token.onAbort(() => {
+          killProcessTree(child.pid);
           try {
             child.kill();
           } catch {
@@ -322,7 +386,28 @@ export async function installedVersion(): Promise<string | null> {
   return line || null;
 }
 
+export function findCodeCmd(): string | null {
+  const candidates: string[] = [];
+  const localApp = localAppData();
+  const pf = process.env.ProgramFiles || 'C:\\Program Files';
+  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  candidates.push(
+    path.join(localApp, 'Programs', 'Microsoft VS Code', 'bin', 'code.cmd'),
+    path.join(pf, 'Microsoft VS Code', 'bin', 'code.cmd'),
+    path.join(pf86, 'Microsoft VS Code', 'bin', 'code.cmd'),
+  );
+  for (const dir of (process.env.PATH || '').split(';').filter(Boolean)) {
+    candidates.push(path.join(dir.trim(), 'code.cmd'));
+    candidates.push(path.join(dir.trim(), 'code.exe'));
+  }
+  for (const c of candidates) {
+    if (existsSyncFast(c)) return c;
+  }
+  return null;
+}
+
 export async function hasCode(): Promise<boolean> {
+  if (findCodeCmd()) return true;
   const r = await runCommandAsync('cmd.exe', ['/c', 'code', '--version'], 2000);
   return r.ok;
 }
@@ -406,7 +491,7 @@ function getGithubToken(): string | null {
 
 function buildGithubHeaders(accept = 'application/vnd.github+json'): Record<string, string> {
   const headers: Record<string, string> = {
-    'User-Agent': 'LumenInstaller/1.5.0',
+    'User-Agent': 'LumenInstaller/1.6.0',
     Accept: accept,
   };
   const tok = getGithubToken();
@@ -953,6 +1038,7 @@ export async function install(
     await Promise.all(resolveTasks);
     token.throwIfAborted();
     setStage('prep', 'done', useLocalCore ? 'Workspace ready' : 'Release resolved');
+    await stopLumenProcesses();
     setStage('core', 'active');
     if (withLlvm) setStage('llvm', 'active');
     if (extTag) setStage('ext', 'active');
@@ -1139,21 +1225,40 @@ export async function runDoctor(): Promise<DoctorReport> {
 
 export async function uninstall(emit: (u: ProgressUpdate) => void): Promise<ActionResult> {
   const stages: InstallStage[] = [
-    { id: 'env', label: 'Removing from User PATH', status: 'active' },
+    { id: 'stop', label: 'Stopping running Lumen processes', status: 'active' },
+    { id: 'ext', label: 'Removing VS Code extension', status: 'pending' },
+    { id: 'env', label: 'Removing from User PATH', status: 'pending' },
     { id: 'files', label: 'Removing Lumen toolchain files', status: 'pending' },
   ];
-  emit({ status: 'Uninstalling Lumen...', progress: 25, stages });
+  emit({ status: 'Stopping Lumen & Lumenlance processes...', progress: 15, stages: [...stages] });
   try {
-    await removeFromPath();
+    await stopLumenProcesses();
     stages[0].status = 'done';
     stages[1].status = 'active';
-    emit({ status: 'Removing files from %LOCALAPPDATA%\\Lumen...', progress: 65, stages: [...stages] });
-    await fsp.rm(rootDir(), { recursive: true, force: true });
-    stages[1].status = 'done';
+    emit({ status: 'Uninstalling VS Code extension...', progress: 35, stages: [...stages] });
+
+    const codeCmd = findCodeCmd();
+    if (codeCmd) {
+      await runCommandAsync('cmd.exe', ['/c', codeCmd, '--uninstall-extension', 'JamesKnight0001.lumen-lang'], 15_000);
+      await stopLumenProcesses();
+      stages[1].status = 'done';
+    } else {
+      stages[1].status = 'skipped';
+      stages[1].detail = 'VS Code CLI unavailable';
+    }
+
+    stages[2].status = 'active';
+    emit({ status: 'Cleaning User PATH...', progress: 55, stages: [...stages] });
+    await removeFromPath();
+    stages[2].status = 'done';
+    stages[3].status = 'active';
+    emit({ status: 'Removing files from %LOCALAPPDATA%\\Lumen...', progress: 78, stages: [...stages] });
+    await fsp.rm(rootDir(), { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
+    stages[3].status = 'done';
     emit({ status: 'Uninstall complete', progress: 100, stages: [...stages] });
     return {
       ok: true,
-      message: `Removed ${rootDir()} and cleaned your User PATH.`,
+      message: `Stopped running Lumen processes, removed ${rootDir()}, and cleaned your User PATH.`,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

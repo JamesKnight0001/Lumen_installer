@@ -317,6 +317,16 @@
   };
 
   // Wire controls
+  const titlebar = document.querySelector('.titlebar');
+  if (titlebar) {
+    titlebar.addEventListener('mousedown', (e) => {
+      const me = e as MouseEvent;
+      if (me.button !== 0) return;
+      const target = me.target as HTMLElement | null;
+      if (target && target.closest('button, .win-controls, input, select')) return;
+      window.lumen.startDrag?.();
+    });
+  }
   $('btnMin').addEventListener('click', () => window.lumen.minimize());
   $('btnClose').addEventListener('click', () => window.lumen.close());
   $('btnRefresh').addEventListener('click', () => {

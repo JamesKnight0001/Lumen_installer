@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import * as path from 'path';
 import {
   cancelActiveInstall,
+  cleanupChildProcesses,
   fetchReleases,
   install,
   openBinDir,
@@ -13,6 +14,18 @@ import {
 import type { ProgressUpdate } from './types';
 
 let win: BrowserWindow | null = null;
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+}
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -36,6 +49,7 @@ function createWindow(): void {
   win.once('ready-to-show', () => win?.show());
   win.on('closed', () => {
     cancelActiveInstall();
+    cleanupChildProcesses();
     win = null;
   });
 }
@@ -52,6 +66,7 @@ app.whenReady().then(() => {
   ipcMain.on('win:min', () => win?.minimize());
   ipcMain.on('win:close', () => {
     cancelActiveInstall();
+    cleanupChildProcesses();
     win?.close();
   });
 
@@ -84,7 +99,13 @@ app.whenReady().then(() => {
   });
 });
 
+app.on('before-quit', () => {
+  cancelActiveInstall();
+  cleanupChildProcesses();
+});
+
 app.on('window-all-closed', () => {
   cancelActiveInstall();
+  cleanupChildProcesses();
   app.quit();
 });

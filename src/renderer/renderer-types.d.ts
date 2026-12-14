@@ -75,6 +75,7 @@ interface ProgressUpdate {
 interface LumenApi {
   minimize(): void;
   close(): void;
+  startDrag?(): void;
   probeLocal(): Promise<LocalProbeResult>;
   fetchReleases(): Promise<ReleaseInfo>;
   probe(): Promise<ProbeResult>;

@@ -1,6 +1,6 @@
 {
   "name": "lumen-installer",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Installer for the Lumen programming language, Lumenlance LSP, LLVM/driver toolchain, and VS Code extension",
   "author": "JamesKnight0001",
   "license": "MIT",
@@ -9,7 +9,8 @@
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && node scripts/copy-assets.js",
     "start": "npm run build && electron .",
     "watch": "tsc -w",
-    "dist": "npm run build && electron-builder --win --x64"
+    "dist": "npm run build && electron-builder --win --x64",
+    "dist:native": "npm run build && cargo build --release --manifest-path native/Cargo.toml"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",

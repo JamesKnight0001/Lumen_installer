@@ -1,6 +1,7 @@
 node_modules/
 app/
 dist/
+native/target/
 *.log
 .DS_Store
 Thumbs.db
