@@ -1,0 +1,35 @@
+name: Installer Windows CI
+
+on:
+  push:
+    branches: [main, "codex/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Build portable Windows installer
+        run: npm run dist
+      - name: Build native Windows installer
+        run: cargo build --release --manifest-path native/Cargo.toml
+      - name: Verify installer artifact
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist/LumenInstaller.exe")) {
+            throw "electron-builder did not produce dist/LumenInstaller.exe"
+          }
+          if (-not (Test-Path "native/target/release/LumenInstaller.exe")) {
+            throw "Cargo did not produce native/target/release/LumenInstaller.exe"
+          }

@@ -2,6 +2,8 @@
 
 **LUMENLANCE is closed sourced**
 
+Linux users install the x86-64 compiler archive from the [Lumen releases page](https://github.com/JamesKnight0001/Lumen/releases). That archive includes user-local install and uninstall scripts. This Electron installer and its native backend remain Windows x64 only; the Linux compiler archive is maintained and packaged by the Lumen repository.
+
 A fast, obsidian-emerald desktop installer for the [Lumen](https://github.com/JamesKnight0001/Lumen)
 programming language. Electron + TypeScript, fully custom frameless UI.
 
