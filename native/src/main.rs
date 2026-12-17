@@ -1,14 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
-mod win_installer {
 mod backend;
+#[cfg(windows)]
 mod webview;
 
-use backend::{
+#[cfg(windows)]
+mod win_installer {
+use crate::backend::{
     fetch_releases, install, local_app_data, open_folder, open_url, probe, probe_local,
     run_doctor, to_wide, uninstall, ChildTracker,
 };
+use crate::webview::WebViewHost;
 use serde::Deserialize;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -16,7 +19,6 @@ use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use webview::WebViewHost;
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };

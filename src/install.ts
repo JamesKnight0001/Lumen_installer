@@ -684,7 +684,7 @@ function getGithubToken(): string | null {
 
 function buildGithubHeaders(accept = 'application/vnd.github+json'): Record<string, string> {
   const headers: Record<string, string> = {
-    'User-Agent': 'LumenInstaller/1.6.0',
+    'User-Agent': 'LumenInstaller/1.7.0',
     Accept: accept,
   };
   const tok = getGithubToken();
@@ -720,7 +720,7 @@ function requestWithRedirects(
     );
     const headers: Record<string, string> = isGithubHost
       ? buildGithubHeaders(accept)
-      : { 'User-Agent': 'LumenInstaller/1.5.0', Accept: accept };
+      : { 'User-Agent': 'LumenInstaller/1.7.0', Accept: accept };
 
     const client = url.startsWith('http://') ? http : https;
     const req = client.get(

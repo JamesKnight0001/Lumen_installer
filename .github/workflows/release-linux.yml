@@ -1,0 +1,108 @@
+name: Release Linux Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to attach Linux installers to (e.g. v1.7.0)'
+        required: true
+        type: string
+        default: 'v1.7.0'
+
+jobs:
+  build-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies and build Electron app
+        run: |
+          npm ci
+          npm run build
+
+      - name: Package Linux AppImage, deb, and tar.gz
+        run: npx electron-builder --linux AppImage deb tar.gz --${{ matrix.arch }}
+
+      - name: Upload Linux installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumen-installer-linux-${{ matrix.arch }}
+          path: |
+            dist/LumenInstaller-*.AppImage
+            dist/LumenInstaller-*.deb
+            dist/LumenInstaller-*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download built Linux installers
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Upload Linux installers and update SHA256SUMS on GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="${INPUT_TAG:-v1.7.0}"
+          fi
+          TITLE="Lumen Installer ${TAG#v}"
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "$TITLE" --notes "Lumen Installer ${TAG#v}"
+
+          shopt -s nullglob
+          FILES=(dist/LumenInstaller-*.AppImage dist/LumenInstaller-*.deb dist/LumenInstaller-*.tar.gz)
+          [ "${#FILES[@]}" -gt 0 ] || { echo "No Linux installer artifacts found" >&2; exit 1; }
+          gh release upload "$TAG" "${FILES[@]}" --clobber
+
+          gh release download "$TAG" -p SHA256SUMS -D dist --clobber >/dev/null 2>&1 || true
+          python3 - <<'PY'
+          import hashlib, pathlib
+
+          dist = pathlib.Path("dist")
+          sums_path = dist / "SHA256SUMS"
+          entries = {}
+          if sums_path.exists():
+              for line in sums_path.read_text(encoding="utf-8").splitlines():
+                  parts = line.strip().split(None, 1)
+                  if len(parts) == 2:
+                      fname = parts[1].lstrip("*")
+                      entries[fname] = parts[0].lower()
+
+          for pattern in ("LumenInstaller-*.AppImage", "LumenInstaller-*.deb", "LumenInstaller-*.tar.gz"):
+              for p in dist.glob(pattern):
+                  entries[p.name] = hashlib.sha256(p.read_bytes()).hexdigest().lower()
+
+          out_lines = [f"{h}  {k}" for k, h in sorted(entries.items())]
+          sums_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+          PY
+          gh release upload "$TAG" dist/SHA256SUMS --clobber

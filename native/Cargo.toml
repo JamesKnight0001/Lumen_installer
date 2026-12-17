@@ -1,6 +1,6 @@
 [package]
 name = "lumen-installer"
-version = "1.6.0"
+version = "1.7.0"
 edition = "2021"
 description = "Fast native WebView2 installer for Lumen, Lumenlance LSP, LLVM native backend, and VS Code extension"
 license = "MIT"
