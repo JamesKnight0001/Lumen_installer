@@ -318,6 +318,36 @@ function findPosixTool(names: string[]): string | null {
   return null;
 }
 
+function findSystemClang(): string | null {
+  if (process.platform === 'win32') return null;
+  const fromPath = findPosixTool([
+    'clang',
+    'clang-21',
+    'clang-20',
+    'clang-19',
+    'clang-18',
+    'clang-17',
+    'clang-16',
+  ]);
+  if (fromPath) return fromPath;
+  for (const ver of ['21', '20', '19', '18', '17', '16']) {
+    const cand = `/usr/lib/llvm-${ver}/bin/clang`;
+    if (existsSyncFast(cand)) return cand;
+  }
+  return null;
+}
+
+function findSystemLld(): string | null {
+  if (process.platform === 'win32') return null;
+  const fromPath = findPosixTool(['ld.lld', 'lld', 'ld']);
+  if (fromPath) return fromPath;
+  for (const ver of ['21', '20', '19', '18', '17', '16']) {
+    const cand = `/usr/lib/llvm-${ver}/bin/ld.lld`;
+    if (existsSyncFast(cand)) return cand;
+  }
+  return null;
+}
+
 export function localLumenExe(): string | null {
   for (const root of workspaceRoots()) {
     for (const profile of ['release', 'debug']) {
@@ -390,9 +420,7 @@ export async function llvmHere(): Promise<boolean> {
     return hasClang && (hasLld || hasLdLld);
   }
   if (await exists(path.join(b, 'clang'))) return true;
-  return Boolean(
-    findPosixTool(['clang', 'clang-21', 'clang-20', 'clang-19', 'clang-18', 'clang-17', 'clang-16']),
-  );
+  return Boolean(findSystemClang());
 }
 
 export async function driverReady(): Promise<boolean> {
@@ -403,7 +431,7 @@ export async function driverReady(): Promise<boolean> {
   if ((await exists(path.join(b, 'ld.lld'))) || (await exists(path.join(b, 'lld')))) {
     return true;
   }
-  return Boolean(findPosixTool(['ld.lld', 'lld', 'ld']));
+  return Boolean(findSystemLld());
 }
 
 export async function cudaReady(): Promise<boolean> {
@@ -986,6 +1014,24 @@ async function resolveAssetUrl(
       // Older or custom releases without accessible SHA256SUMS still work.
     }
   }
+  if (!expectedSha256) {
+    const sidecarName = `${asset.name}.sha256`.toLowerCase();
+    const sidecar = rel.assets?.find(
+      (a) => a.name && a.name.toLowerCase() === sidecarName,
+    );
+    if (sidecar && (sidecar.browser_download_url || sidecar.url)) {
+      try {
+        const sidecarUrl =
+          getGithubToken() && sidecar.url
+            ? sidecar.url
+            : sidecar.browser_download_url || sidecar.url!;
+        const sidecarBody = await fetchReleaseText(sidecarUrl, 6000);
+        expectedSha256 = parseSha256Sums(sidecarBody).get(asset.name!.toLowerCase());
+      } catch {
+        // Companion .sha256 missing or unreadable.
+      }
+    }
+  }
 
   return {
     // Private repo assets work reliably through API `url` with `Accept: application/octet-stream` when authenticated,
@@ -1264,6 +1310,8 @@ export async function install(
     let lanceRemote: ResolvedAsset | null = null;
     let extRemote: ResolvedAsset | null = null;
     let llvmRemote: ResolvedAsset | null = null;
+    let llvmFallbackReason: string | null = null;
+    let usedSystemLlvm = false;
 
     const matchLumenAsset = (n: string): boolean => {
       const l = n.toLowerCase();
@@ -1316,11 +1364,23 @@ export async function install(
     }
 
     if (withLlvm && !(useLocalCore && localLlvm)) {
+      const p = resolveAssetUrl(LLVM_REPO, LLVM_TAG, (n) => n === LLVM_ASSET).then((r) => {
+        llvmRemote = r;
+        if (r.size) stats.total += r.size;
+      });
       resolveTasks.push(
-        resolveAssetUrl(LLVM_REPO, LLVM_TAG, (n) => n === LLVM_ASSET).then((r) => {
-          llvmRemote = r;
-          if (r.size) stats.total += r.size;
-        }),
+        process.platform === 'win32'
+          ? p
+          : p.catch(() => {
+              llvmRemote = null;
+              const sysClang = findSystemClang();
+              if (sysClang) {
+                usedSystemLlvm = true;
+                llvmFallbackReason = `Using system ${path.basename(sysClang)}`;
+              } else {
+                llvmFallbackReason = 'Bundle unavailable (install clang + lld)';
+              }
+            }),
       );
     }
 
@@ -1425,10 +1485,28 @@ export async function install(
         const r: ResolvedAsset = llvmRemote;
         const zipDest = path.join(tmpRoot, LLVM_ASSET);
         llvmZipToExtract = zipDest;
+        const dl = streamDownload(r.url, zipDest, token, (d) => onDownloadDelta(d)).then(() =>
+          verifySha256IfKnown(zipDest, r.expectedSha256),
+        );
         parallelOps.push(
-          streamDownload(r.url, zipDest, token, (d) => onDownloadDelta(d)).then(() =>
-            verifySha256IfKnown(zipDest, r.expectedSha256),
-          ),
+          process.platform === 'win32'
+            ? dl
+            : dl.catch(async (err) => {
+                if (err instanceof InstallCanceledError || token.aborted) throw err;
+                llvmZipToExtract = null;
+                try {
+                  await fsp.rm(zipDest, { force: true });
+                } catch {
+                  // ignore
+                }
+                const sysClang = findSystemClang();
+                if (sysClang) {
+                  usedSystemLlvm = true;
+                  llvmFallbackReason = `Using system ${path.basename(sysClang)}`;
+                } else {
+                  llvmFallbackReason = 'Download failed (install clang + lld)';
+                }
+              }),
         );
       }
     }
@@ -1446,13 +1524,44 @@ export async function install(
       postOps.push(
         (async () => {
           const extractStage = path.join(tmpRoot, 'llvm-extract');
-          setStage('llvm', 'active', 'Extracting with bsdtar...');
+          setStage(
+            'llvm',
+            'active',
+            process.platform === 'win32' ? 'Extracting with bsdtar...' : 'Extracting with tar...',
+          );
           pushProgress('Extracting LLVM native backend...', 78, true);
-          await extractZipFast(zipFile, extractStage, token);
-          await normalizeLlvmExtract(extractStage, llvmDir(), token);
-          setStage('llvm', 'done', (await driverReady()) ? 'clang + lld-link' : 'clang + ld.lld');
+          try {
+            await extractZipFast(zipFile, extractStage, token);
+            await normalizeLlvmExtract(extractStage, llvmDir(), token);
+            setStage(
+              'llvm',
+              'done',
+              process.platform === 'win32' && (await driverReady()) ? 'clang + lld-link' : 'clang + ld.lld',
+            );
+          } catch (err) {
+            if (process.platform === 'win32' || err instanceof InstallCanceledError || token.aborted) {
+              throw err;
+            }
+            const sysClang = findSystemClang();
+            if (sysClang) {
+              usedSystemLlvm = true;
+              llvmFallbackReason = `Using system ${path.basename(sysClang)}`;
+              setStage('llvm', 'done', llvmFallbackReason);
+            } else {
+              llvmFallbackReason = 'Extract failed (install clang + lld)';
+              setStage('llvm', 'skipped', llvmFallbackReason);
+            }
+          }
         })(),
       );
+    } else if (withLlvm && !(useLocalCore && localLlvm)) {
+      if (usedSystemLlvm) {
+        setStage('llvm', 'done', llvmFallbackReason || 'Using system clang');
+      } else if (llvmFallbackReason) {
+        setStage('llvm', 'skipped', llvmFallbackReason);
+      } else {
+        setStage('llvm', 'done');
+      }
     } else if (withLlvm) {
       setStage('llvm', 'done');
     }
@@ -1491,13 +1600,22 @@ export async function install(
     const installedItems = [
       ver || 'Lumen compiler',
       (await exists(lancePath())) ? 'Lumenlance LSP' : null,
-      withLlvm && (await llvmHere()) ? 'LLVM native backend' : null,
+      withLlvm && (await llvmHere())
+        ? usedSystemLlvm
+          ? 'system LLVM'
+          : 'LLVM native backend'
+        : null,
       extTag ? `VS Code ext` : null,
     ].filter(Boolean);
 
+    const llvmNote =
+      withLlvm && llvmFallbackReason && !usedSystemLlvm
+        ? ' Note: bundled LLVM was unavailable; install clang & lld via your package manager for native builds.'
+        : '';
+
     return {
       ok: true,
-      message: `Installed ${installedItems.join(' · ')} to ${binDir()}. Open a new terminal to run \`lumen\`.`,
+      message: `Installed ${installedItems.join(' · ')} to ${binDir()}. Open a new terminal to run \`lumen\`.${llvmNote}`,
     };
   } catch (err) {
     if (err instanceof InstallCanceledError || token.aborted) {
