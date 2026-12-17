@@ -33,6 +33,7 @@ export interface LocalProbeResult {
   localWorkspace: boolean;
   localDetails: LocalWorkspaceDetails;
   binDir: string;
+  platform?: NodeJS.Platform;
 }
 
 export interface ReleaseInfo {

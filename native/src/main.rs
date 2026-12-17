@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod win_installer {
 mod backend;
 mod webview;
 
@@ -275,7 +277,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     }
 }
 
-fn main() {
+pub fn run() {
     if std::env::args().any(|a| a == "--probe-json") {
         let out = serde_json::to_string_pretty(&probe()).unwrap_or_else(|_| "{}".into());
         println!("{out}");
@@ -530,4 +532,18 @@ fn main() {
             CloseHandle(h);
         }
     }
+}
+}
+
+#[cfg(windows)]
+fn main() {
+    win_installer::run();
+}
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!(
+        "Lumen native WebView2 installer is Windows-only. On Linux, use the Electron AppImage/deb (`npm run dist:linux`) or `scripts/install-linux.sh`."
+    );
+    std::process::exit(1);
 }

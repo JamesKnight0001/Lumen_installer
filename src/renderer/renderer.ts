@@ -156,6 +156,7 @@
 
   const applyLocalProbe = (p: LocalProbeResult) => {
     localState = p;
+    const isWin = !p.platform || p.platform === 'win32';
 
     setHealthPill(
       'pillCompiler',
@@ -164,13 +165,39 @@
     );
     setHealthPill('pillLsp', p.lancePresent ? 'ok' : 'miss', p.lancePresent ? 'Lumenlance' : 'Missing');
     setHealthPill('pillLlvm', p.llvmHere ? 'ok' : 'miss', p.llvmHere ? 'clang + lld' : 'Missing');
-    setHealthPill('pillDriver', p.driverReady ? 'ok' : 'miss', p.driverReady ? 'lld-link' : 'Missing');
-    setHealthPill('pillCuda', p.cudaReady ? 'ok' : 'warn', p.cudaReady ? 'nvcuda ready' : 'CPU / No CUDA');
+    setHealthPill(
+      'pillDriver',
+      p.driverReady ? 'ok' : 'miss',
+      p.driverReady ? (isWin ? 'lld-link' : 'ld.lld') : 'Missing',
+    );
+    setHealthPill(
+      'pillCuda',
+      p.cudaReady ? 'ok' : 'warn',
+      p.cudaReady ? (isWin ? 'nvcuda ready' : 'libcuda ready') : 'CPU / No CUDA',
+    );
     setHealthPill(
       'pillCode',
       p.hasCode ? 'ok' : 'miss',
       p.hasCode ? 'CLI ready' : 'Not on PATH',
     );
+
+    const llvmTitle = document.getElementById('llvmOptTitle');
+    const llvmDesc = document.getElementById('llvmOptDesc');
+    const footPlat = document.getElementById('footPlatform');
+    if (!isWin) {
+      if (llvmTitle) {
+        const chip = $('chipLlvm');
+        llvmTitle.firstChild!.textContent = 'Native LLVM Toolchain ';
+        if (chip) llvmTitle.appendChild(chip);
+      }
+      if (llvmDesc) {
+        llvmDesc.innerHTML =
+          'Uses system <code>clang</code> (or bundled LLVM) for native ELF &amp; <code>.so</code> builds.';
+      }
+      if (footPlat) {
+        footPlat.textContent = p.platform === 'darwin' ? 'macOS Toolchain' : 'Linux Toolchain';
+      }
+    }
 
     $('destPath').textContent = p.binDir;
     $('btnUninstall').hidden = !p.here && !p.llvmHere && !p.lancePresent;
@@ -284,12 +311,21 @@
     const matrix = $('doctorMatrix');
     if (opts.doctor) {
       matrix.hidden = false;
+      const isWin = !localState?.platform || localState.platform === 'win32';
       const rows: Array<[string, string, boolean]> = [
         ['Lumen Compiler', opts.doctor.compilerVersion || 'Not installed', Boolean(opts.doctor.compilerVersion)],
         ['Lumenlance LSP', opts.doctor.lancePresent ? 'Installed' : 'Missing', opts.doctor.lancePresent],
         ['LLVM Native (clang + lld)', opts.doctor.llvmPresent ? 'Ready' : 'Missing', opts.doctor.llvmPresent],
-        ['Kernel Linker (lld-link)', opts.doctor.driverReady ? 'Ready (.sys)' : 'Missing', opts.doctor.driverReady],
-        ['CUDA GPU Runtime', opts.doctor.cudaReady ? 'Detected (nvcuda.dll)' : 'Not detected', opts.doctor.cudaReady],
+        [
+          isWin ? 'Kernel Linker (lld-link)' : 'ELF Linker (ld.lld)',
+          opts.doctor.driverReady ? (isWin ? 'Ready (.sys)' : 'Ready') : 'Missing',
+          opts.doctor.driverReady,
+        ],
+        [
+          'CUDA GPU Runtime',
+          opts.doctor.cudaReady ? (isWin ? 'Detected (nvcuda.dll)' : 'Detected (libcuda.so)') : 'Not detected',
+          opts.doctor.cudaReady,
+        ],
         ['User PATH', opts.doctor.onPath ? 'Configured' : 'Not on PATH', opts.doctor.onPath],
         ['VS Code CLI', opts.doctor.hasCode ? 'Available' : 'Missing', opts.doctor.hasCode],
       ];

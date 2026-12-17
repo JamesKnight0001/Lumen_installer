@@ -10,6 +10,7 @@
     "start": "npm run build && electron .",
     "watch": "tsc -w",
     "dist": "npm run build && electron-builder --win --x64",
+    "dist:linux": "npm run build && electron-builder --linux AppImage deb tar.gz",
     "dist:native": "npm run build && cargo build --release --manifest-path native/Cargo.toml"
   },
   "devDependencies": {
@@ -38,6 +39,25 @@
       ],
       "icon": "build/icon.ico",
       "signAndEditExecutable": false
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "deb",
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "tar.gz",
+          "arch": ["x64", "arm64"]
+        }
+      ],
+      "category": "Development",
+      "icon": "build/icon.png",
+      "artifactName": "LumenInstaller-${arch}.${ext}"
     },
     "portable": {
       "artifactName": "LumenInstaller.exe"

@@ -33,6 +33,7 @@ interface LocalProbeResult {
   localWorkspace: boolean;
   localDetails: LocalWorkspaceDetails;
   binDir: string;
+  platform?: string;
 }
 
 interface ReleaseInfo {

@@ -48,7 +48,12 @@ function createWindow(): void {
     frame: false,
     backgroundColor: '#070a08',
     show: false,
-    icon: path.join(__dirname, '..', 'build', 'icon.ico'),
+    icon: path.join(
+      __dirname,
+      '..',
+      'build',
+      process.platform === 'win32' ? 'icon.ico' : 'icon.png',
+    ),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

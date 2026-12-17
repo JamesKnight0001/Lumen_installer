@@ -102,11 +102,11 @@
           <!-- Toggle 1: LLVM Native + Driver Linker -->
           <div class="opt-row">
             <label class="opt-left" for="chkLlvm">
-              <span class="opt-title">
+              <span class="opt-title" id="llvmOptTitle">
                 Native LLVM + Kernel Linker
                 <span class="chip" id="chipLlvm" hidden>Installed</span>
               </span>
-              <span class="opt-desc">Installs <code>clang</code>, <code>ld.lld</code> &amp; <code>lld-link</code> (~80 MB) for native <code>.exe</code> &amp; <code>.sys</code> builds.</span>
+              <span class="opt-desc" id="llvmOptDesc">Installs <code>clang</code>, <code>ld.lld</code> &amp; <code>lld-link</code> (~80 MB) for native <code>.exe</code> &amp; <code>.sys</code> builds.</span>
             </label>
             <label class="switch">
               <input type="checkbox" id="chkLlvm" />
@@ -228,7 +228,7 @@
       <span class="sep" aria-hidden="true">&middot;</span>
       <button class="link-btn" id="lnkReleases" type="button">Releases</button>
       <span class="sep" aria-hidden="true">&middot;</span>
-      <span class="foot-note">Windows x64 Portable</span>
+      <span class="foot-note" id="footPlatform">Windows x64 Portable</span>
     </footer>
   </div>
 

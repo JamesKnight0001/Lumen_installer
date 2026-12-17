@@ -23,7 +23,16 @@ export const LUMEN_REPO = 'JamesKnight0001/Lumen';
 export const EXT_REPO = 'JamesKnight0001/Lumen_lang';
 export const LLVM_REPO = 'JamesKnight0001/lumen-llvm';
 export const LLVM_TAG = 'llvm-21.1.6-lumen';
-export const LLVM_ASSET = 'lumen-llvm-x86_64-windows-gnu.zip';
+export function llvmAssetName(): string {
+  if (process.platform === 'win32') return 'lumen-llvm-x86_64-windows-gnu.zip';
+  if (process.platform === 'darwin') {
+    return process.arch === 'arm64' ? 'lumen-llvm-aarch64-darwin.tar.gz' : 'lumen-llvm-x86_64-darwin.tar.gz';
+  }
+  return process.arch === 'arm64'
+    ? 'lumen-llvm-aarch64-linux-gnu.tar.gz'
+    : 'lumen-llvm-x86_64-linux-gnu.tar.gz';
+}
+export const LLVM_ASSET = llvmAssetName();
 export const LOCAL_TAG = 'local (workspace)';
 
 const TLS_AGENT = new https.Agent({
@@ -289,10 +298,30 @@ function compareVsixDesc(a: string, b: string): number {
   return b.localeCompare(a);
 }
 
+export function localBinDir(): string {
+  return path.join(os.homedir(), '.local', 'bin');
+}
+
+function exeExt(name: string): string {
+  return process.platform === 'win32' ? `${name}.exe` : name;
+}
+
+function findPosixTool(names: string[]): string | null {
+  if (process.platform === 'win32') return null;
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const name of names) {
+    for (const d of dirs) {
+      const cand = path.join(d, name);
+      if (existsSyncFast(cand)) return cand;
+    }
+  }
+  return null;
+}
+
 export function localLumenExe(): string | null {
   for (const root of workspaceRoots()) {
     for (const profile of ['release', 'debug']) {
-      const p = path.join(root, 'Lumen', 'compiler', 'target', profile, 'lumen.exe');
+      const p = path.join(root, 'Lumen', 'compiler', 'target', profile, exeExt('lumen'));
       if (existsSyncFast(p)) return p;
     }
   }
@@ -302,7 +331,7 @@ export function localLumenExe(): string | null {
 export function localLanceExe(): string | null {
   for (const root of workspaceRoots()) {
     for (const profile of ['release', 'debug']) {
-      const p = path.join(root, 'Lumenlance', 'server', 'target', profile, 'lumenlance.exe');
+      const p = path.join(root, 'Lumenlance', 'server', 'target', profile, exeExt('lumenlance'));
       if (existsSyncFast(p)) return p;
     }
   }
@@ -326,11 +355,12 @@ export function localExtVsix(): string | null {
 }
 
 export function localLlvmSource(): { kind: 'zip' | 'dir'; path: string } | null {
+  const clangName = exeExt('clang');
   for (const root of workspaceRoots()) {
-    const zip = path.join(root, 'lumen-llvm', 'dist', LLVM_ASSET);
+    const zip = path.join(root, 'lumen-llvm', 'dist', llvmAssetName());
     if (existsSyncFast(zip)) return { kind: 'zip', path: zip };
     const dir = path.join(root, 'lumen-llvm', 'dist', 'lumen-llvm');
-    if (existsSyncFast(path.join(dir, 'bin', 'clang.exe'))) return { kind: 'dir', path: dir };
+    if (existsSyncFast(path.join(dir, 'bin', clangName))) return { kind: 'dir', path: dir };
   }
   return null;
 }
@@ -351,21 +381,45 @@ export function hasLocalWorkspace(): boolean {
 
 export async function llvmHere(): Promise<boolean> {
   const b = path.join(llvmDir(), 'bin');
-  const [hasClang, hasLld, hasLdLld] = await Promise.all([
-    exists(path.join(b, 'clang.exe')),
-    exists(path.join(b, 'lld.exe')),
-    exists(path.join(b, 'ld.lld.exe')),
-  ]);
-  return hasClang && (hasLld || hasLdLld);
+  if (process.platform === 'win32') {
+    const [hasClang, hasLld, hasLdLld] = await Promise.all([
+      exists(path.join(b, 'clang.exe')),
+      exists(path.join(b, 'lld.exe')),
+      exists(path.join(b, 'ld.lld.exe')),
+    ]);
+    return hasClang && (hasLld || hasLdLld);
+  }
+  if (await exists(path.join(b, 'clang'))) return true;
+  return Boolean(
+    findPosixTool(['clang', 'clang-21', 'clang-20', 'clang-19', 'clang-18', 'clang-17', 'clang-16']),
+  );
 }
 
 export async function driverReady(): Promise<boolean> {
-  return exists(path.join(llvmDir(), 'bin', 'lld-link.exe'));
+  if (process.platform === 'win32') {
+    return exists(path.join(llvmDir(), 'bin', 'lld-link.exe'));
+  }
+  const b = path.join(llvmDir(), 'bin');
+  if ((await exists(path.join(b, 'ld.lld'))) || (await exists(path.join(b, 'lld')))) {
+    return true;
+  }
+  return Boolean(findPosixTool(['ld.lld', 'lld', 'ld']));
 }
 
 export async function cudaReady(): Promise<boolean> {
-  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
-  return exists(path.join(sysRoot, 'System32', 'nvcuda.dll'));
+  if (process.platform === 'win32') {
+    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+    return exists(path.join(sysRoot, 'System32', 'nvcuda.dll'));
+  }
+  for (const p of [
+    '/usr/lib/x86_64-linux-gnu/libcuda.so.1',
+    '/usr/lib/aarch64-linux-gnu/libcuda.so.1',
+    '/usr/lib64/libcuda.so.1',
+    '/usr/lib/libcuda.so.1',
+  ]) {
+    if (await exists(p)) return true;
+  }
+  return false;
 }
 
 function runCommandAsync(
@@ -442,17 +496,24 @@ export async function installedVersion(): Promise<string | null> {
 
 export function findCodeCmd(): string | null {
   const candidates: string[] = [];
-  const localApp = localAppData();
-  const pf = process.env.ProgramFiles || 'C:\\Program Files';
-  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-  candidates.push(
-    path.join(localApp, 'Programs', 'Microsoft VS Code', 'bin', 'code.cmd'),
-    path.join(pf, 'Microsoft VS Code', 'bin', 'code.cmd'),
-    path.join(pf86, 'Microsoft VS Code', 'bin', 'code.cmd'),
-  );
-  for (const dir of (process.env.PATH || '').split(';').filter(Boolean)) {
-    candidates.push(path.join(dir.trim(), 'code.cmd'));
-    candidates.push(path.join(dir.trim(), 'code.exe'));
+  if (process.platform === 'win32') {
+    const localApp = localAppData();
+    const pf = process.env.ProgramFiles || 'C:\\Program Files';
+    const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    candidates.push(
+      path.join(localApp, 'Programs', 'Microsoft VS Code', 'bin', 'code.cmd'),
+      path.join(pf, 'Microsoft VS Code', 'bin', 'code.cmd'),
+      path.join(pf86, 'Microsoft VS Code', 'bin', 'code.cmd'),
+    );
+    for (const dir of (process.env.PATH || '').split(';').filter(Boolean)) {
+      candidates.push(path.join(dir.trim(), 'code.cmd'));
+      candidates.push(path.join(dir.trim(), 'code.exe'));
+    }
+  } else {
+    candidates.push('/usr/bin/code', '/usr/local/bin/code', '/snap/bin/code');
+    for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+      candidates.push(path.join(dir.trim(), 'code'));
+    }
   }
   for (const c of candidates) {
     if (existsSyncFast(c)) return c;
@@ -462,7 +523,11 @@ export function findCodeCmd(): string | null {
 
 export async function hasCode(): Promise<boolean> {
   if (findCodeCmd()) return true;
-  const r = await runCommandAsync('cmd.exe', ['/c', 'code', '--version'], 2000);
+  if (process.platform === 'win32') {
+    const r = await runCommandAsync('cmd.exe', ['/c', 'code', '--version'], 2000);
+    return r.ok;
+  }
+  const r = await runCommandAsync('code', ['--version'], 2000);
   return r.ok;
 }
 
@@ -486,8 +551,8 @@ function readUserPathAsync(): Promise<string> {
 
 export async function isOnPath(): Promise<boolean> {
   if (process.platform !== 'win32') {
-    const target = binDir();
-    return (process.env.PATH || '').split(path.delimiter).includes(target);
+    const entries = (process.env.PATH || '').split(path.delimiter);
+    return entries.includes(binDir()) || entries.includes(localBinDir());
   }
   const target = binDir().toLowerCase();
   const userPath = await readUserPathAsync();
@@ -771,6 +836,7 @@ export async function probeLocal(): Promise<LocalProbeResult> {
     localWorkspace: details.compiler || details.lance || details.ext || details.llvm,
     localDetails: details,
     binDir: binDir(),
+    platform: process.platform,
   };
 }
 
@@ -1025,6 +1091,13 @@ async function extractZipFast(zipPath: string, outDir: string, token: CancelToke
   token.throwIfAborted();
   await fsp.mkdir(outDir, { recursive: true });
 
+  if (process.platform !== 'win32') {
+    const r = await runCommandAsync('tar', ['-xf', zipPath, '-C', outDir], 180_000, token);
+    token.throwIfAborted();
+    if (r.ok) return;
+    throw new Error(r.stderr.trim() || 'Failed to extract LLVM toolchain archive with tar.');
+  }
+
   // Built-in Windows bsdtar (Windows 10 1803+ / Windows 11) is 5-10x faster than PowerShell Expand-Archive.
   const sysRoot = process.env.SystemRoot || 'C:\\Windows';
   const tarExe = path.join(sysRoot, 'System32', 'tar.exe');
@@ -1054,11 +1127,12 @@ async function extractZipFast(zipPath: string, outDir: string, token: CancelToke
 
 async function normalizeLlvmExtract(stageDir: string, targetDir: string, token: CancelToken): Promise<void> {
   token.throwIfAborted();
+  const clangName = exeExt('clang');
   let sourceRoot = stageDir;
-  if (!(await exists(path.join(sourceRoot, 'bin', 'clang.exe')))) {
+  if (!(await exists(path.join(sourceRoot, 'bin', clangName)))) {
     const entries = await fsp.readdir(stageDir, { withFileTypes: true });
     for (const e of entries) {
-      if (e.isDirectory() && (await exists(path.join(stageDir, e.name, 'bin', 'clang.exe')))) {
+      if (e.isDirectory() && (await exists(path.join(stageDir, e.name, 'bin', clangName)))) {
         sourceRoot = path.join(stageDir, e.name);
         break;
       }
@@ -1070,6 +1144,38 @@ async function normalizeLlvmExtract(stageDir: string, targetDir: string, token: 
     await fsp.rename(sourceRoot, targetDir);
   } catch {
     await copyDirRecursive(sourceRoot, targetDir, token);
+  }
+}
+
+async function syncPosixSymlinks(): Promise<void> {
+  if (process.platform === 'win32') return;
+  const linkDir = localBinDir();
+  await fsp.mkdir(linkDir, { recursive: true });
+  for (const target of [exePath(), lancePath()]) {
+    if (!(await exists(target))) continue;
+    const linkPath = path.join(linkDir, path.basename(target));
+    try {
+      await fsp.rm(linkPath, { force: true });
+      await fsp.symlink(target, linkPath);
+    } catch {
+      // ignore if user owns a custom non-removable file
+    }
+  }
+}
+
+async function removePosixSymlinks(): Promise<void> {
+  if (process.platform === 'win32') return;
+  const linkDir = localBinDir();
+  for (const name of ['lumen', 'lumenlance']) {
+    const linkPath = path.join(linkDir, name);
+    try {
+      const st = await fsp.lstat(linkPath);
+      if (st.isSymbolicLink()) {
+        await fsp.rm(linkPath, { force: true });
+      }
+    } catch {
+      // ignore missing symlink
+    }
   }
 }
 
@@ -1373,6 +1479,7 @@ export async function install(
 
     setStage('env', 'active', 'Updating User PATH');
     postOps.push(addToPath());
+    postOps.push(syncPosixSymlinks());
 
     await Promise.all(postOps);
     token.throwIfAborted();
@@ -1454,7 +1561,11 @@ export async function uninstall(emit: (u: ProgressUpdate) => void): Promise<Acti
 
     const codeCmd = findCodeCmd();
     if (codeCmd) {
-      await runCommandAsync('cmd.exe', ['/c', codeCmd, '--uninstall-extension', 'JamesKnight0001.lumen-lang'], 15_000);
+      if (process.platform === 'win32') {
+        await runCommandAsync('cmd.exe', ['/c', codeCmd, '--uninstall-extension', 'JamesKnight0001.lumen-lang'], 15_000);
+      } else {
+        await runCommandAsync(codeCmd, ['--uninstall-extension', 'JamesKnight0001.lumen-lang'], 15_000);
+      }
       await stopLumenProcesses();
       stages[1].status = 'done';
     } else {
@@ -1465,9 +1576,10 @@ export async function uninstall(emit: (u: ProgressUpdate) => void): Promise<Acti
     stages[2].status = 'active';
     emit({ status: 'Cleaning User PATH...', progress: 55, stages: [...stages] });
     await removeFromPath();
+    await removePosixSymlinks();
     stages[2].status = 'done';
     stages[3].status = 'active';
-    emit({ status: 'Removing files from %LOCALAPPDATA%\\Lumen...', progress: 78, stages: [...stages] });
+    emit({ status: `Removing files from ${rootDir()}...`, progress: 78, stages: [...stages] });
     await fsp.rm(rootDir(), { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
     stages[3].status = 'done';
     emit({ status: 'Uninstall complete', progress: 100, stages: [...stages] });
@@ -1485,7 +1597,8 @@ export async function uninstall(emit: (u: ProgressUpdate) => void): Promise<Acti
 }
 
 export async function openBinDir(target?: string): Promise<boolean> {
-  const dir = target && (await exists(target)) ? target : (await exists(binDir())) ? binDir() : localAppData();
+  const fallback = process.platform === 'win32' ? localAppData() : os.homedir();
+  const dir = target && (await exists(target)) ? target : (await exists(binDir())) ? binDir() : fallback;
   const err = await shell.openPath(dir);
   return err === '';
 }
