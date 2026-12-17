@@ -15,10 +15,21 @@ import type { ProgressUpdate } from './types';
 
 let win: BrowserWindow | null = null;
 
-const gotLock = app.requestSingleInstanceLock();
+const CLI_ARGS = process.argv.slice(1);
+const IS_SILENT = CLI_ARGS.includes('--silent');
+const IS_UNINSTALL = CLI_ARGS.includes('--uninstall');
+
+function cliFlagValue(flag: string): string | null {
+  const idx = CLI_ARGS.indexOf(flag);
+  if (idx !== -1 && idx + 1 < CLI_ARGS.length) return CLI_ARGS[idx + 1];
+  const eq = CLI_ARGS.find((a) => a.startsWith(`${flag}=`));
+  return eq ? eq.slice(flag.length + 1) : null;
+}
+
+const gotLock = IS_SILENT || IS_UNINSTALL ? true : app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
-} else {
+} else if (!IS_SILENT && !IS_UNINSTALL) {
   app.on('second-instance', () => {
     if (win) {
       if (win.isMinimized()) win.restore();
@@ -60,7 +71,35 @@ function sendProgress(u: ProgressUpdate): void {
   }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (IS_UNINSTALL || IS_SILENT) {
+    const logCli = (u: ProgressUpdate) => {
+      if (u.status) {
+        const pct = u.progress != null ? `[${Math.round(u.progress)}%] ` : '';
+        process.stdout.write(`${pct}${u.status}\n`);
+      }
+    };
+    try {
+      if (IS_UNINSTALL) {
+        const res = await uninstall(logCli);
+        process.stdout.write(`${res.message}\n`);
+        app.exit(res.ok ? 0 : 1);
+      } else {
+        const tag = cliFlagValue('--tag') || 'latest';
+        const extArg = cliFlagValue('--ext');
+        const extTag = extArg === 'none' ? null : extArg || 'latest';
+        const withLlvm = !CLI_ARGS.includes('--no-llvm');
+        const res = await install(tag, extTag, withLlvm, logCli);
+        process.stdout.write(`${res.message}\n`);
+        app.exit(res.ok ? 0 : 1);
+      }
+    } catch (err) {
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+      app.exit(1);
+    }
+    return;
+  }
+
   createWindow();
 
   ipcMain.on('win:min', () => win?.minimize());

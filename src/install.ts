@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as https from 'https';
 import * as http from 'http';
 import * as os from 'os';
+import * as crypto from 'crypto';
 import { ChildProcess, execFile, spawn } from 'child_process';
 import { shell } from 'electron';
 import type {
@@ -127,27 +128,76 @@ export function cleanupChildProcesses(): void {
 }
 
 export async function stopLumenProcesses(): Promise<void> {
-  if (process.platform !== 'win32') return;
-  for (const img of ['lumenlance.exe', 'lumen.exe']) {
-    await runCommandAsync('taskkill', ['/F', '/T', '/IM', img], 3000);
+  const root = rootDir();
+  if (process.platform === 'win32') {
+    const ps = `
+$root = [System.IO.Path]::GetFullPath($env:LUMEN_STOP_ROOT).TrimEnd('\\') + '\\'
+Get-CimInstance Win32_Process -Filter "Name='lumen.exe' OR Name='lumenlance.exe' OR Name='clang.exe'" |
+  Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+`;
+    await new Promise<void>((resolve) => {
+      const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+        windowsHide: true,
+        env: { ...process.env, LUMEN_STOP_ROOT: root },
+      });
+      const timer = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+        resolve();
+      }, 4000);
+      child.on('error', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      child.on('close', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    // Brief poll to ensure Windows releases executable locks inside rootDir().
+    const pollPs = `
+$root = [System.IO.Path]::GetFullPath($env:LUMEN_STOP_ROOT).TrimEnd('\\') + '\\'
+$alive = Get-CimInstance Win32_Process -Filter "Name='lumen.exe' OR Name='lumenlance.exe'" |
+  Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) }
+if ($alive) { exit 0 } else { exit 1 }
+`;
+    for (let i = 0; i < 6; i++) {
+      const alive = await new Promise<boolean>((resolve) => {
+        const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', pollPs], {
+          windowsHide: true,
+          env: { ...process.env, LUMEN_STOP_ROOT: root },
+        });
+        child.on('error', () => resolve(false));
+        child.on('close', (code) => resolve(code === 0));
+      });
+      if (!alive) break;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return;
   }
-  // Brief poll to ensure Windows releases executable locks cleanly before rm/overwrite.
-  for (let i = 0; i < 6; i++) {
-    const check = await runCommandAsync(
-      'tasklist',
-      ['/NH', '/FI', 'IMAGENAME eq lumen.exe'],
-      1500,
-    );
-    const checkLance = await runCommandAsync(
-      'tasklist',
-      ['/NH', '/FI', 'IMAGENAME eq lumenlance.exe'],
-      1500,
-    );
-    const alive =
-      check.stdout.toLowerCase().includes('lumen.exe') ||
-      checkLance.stdout.toLowerCase().includes('lumenlance.exe');
-    if (!alive) break;
-    await new Promise((r) => setTimeout(r, 150));
+
+  // POSIX: stop only processes whose command/executable path starts inside rootDir().
+  const psRes = await runCommandAsync('ps', ['-eo', 'pid=,args='], 2500);
+  if (psRes.ok && psRes.stdout) {
+    const normRoot = path.resolve(root) + path.sep;
+    for (const line of psRes.stdout.split(/\r?\n/)) {
+      const m = line.trim().match(/^(\d+)\s+(.+)$/);
+      if (!m) continue;
+      const pid = Number(m[1]);
+      const cmdline = m[2];
+      if (!Number.isFinite(pid) || pid === process.pid) continue;
+      if (cmdline.includes(normRoot) && /(?:^|\/)(?:lumen|lumenlance|clang)(?:\s|$)/.test(cmdline)) {
+        try {
+          process.kill(pid, 'SIGTERM');
+        } catch {
+          // ignore
+        }
+      }
+    }
   }
 }
 
@@ -160,7 +210,11 @@ export function localAppData(): string {
 }
 
 export function rootDir(): string {
-  return path.join(localAppData(), 'Lumen');
+  if (process.platform === 'win32') {
+    return path.join(localAppData(), 'Lumen');
+  }
+  const xdg = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+  return path.join(xdg, 'lumen');
 }
 
 export function binDir(): string {
@@ -168,11 +222,11 @@ export function binDir(): string {
 }
 
 export function exePath(): string {
-  return path.join(binDir(), 'lumen.exe');
+  return path.join(binDir(), process.platform === 'win32' ? 'lumen.exe' : 'lumen');
 }
 
 export function lancePath(): string {
-  return path.join(binDir(), 'lumenlance.exe');
+  return path.join(binDir(), process.platform === 'win32' ? 'lumenlance.exe' : 'lumenlance');
 }
 
 export function llvmDir(): string {
@@ -431,6 +485,10 @@ function readUserPathAsync(): Promise<string> {
 }
 
 export async function isOnPath(): Promise<boolean> {
+  if (process.platform !== 'win32') {
+    const target = binDir();
+    return (process.env.PATH || '').split(path.delimiter).includes(target);
+  }
   const target = binDir().toLowerCase();
   const userPath = await readUserPathAsync();
   return userPath
@@ -459,26 +517,68 @@ $r = [UIntPtr]::Zero
   });
 }
 
+function posixShellProfiles(): string[] {
+  const home = os.homedir();
+  return [
+    path.join(home, '.profile'),
+    path.join(home, '.bashrc'),
+    path.join(home, '.zshrc'),
+  ];
+}
+
 async function addToPath(): Promise<void> {
+  const target = binDir();
+  if (process.platform !== 'win32') {
+    const exportLine = `export PATH="${target}:$PATH"`;
+    const marker = '# Added by Lumen installer';
+    for (const rc of posixShellProfiles()) {
+      let cur = '';
+      try {
+        cur = await fsp.readFile(rc, 'utf8');
+      } catch {
+        // only touch .profile if file does not exist
+        if (!rc.endsWith('.profile')) continue;
+      }
+      if (!cur.includes(target)) {
+        const sep = cur.length && !cur.endsWith('\n') ? '\n' : '';
+        await fsp.writeFile(rc, `${cur}${sep}${marker}\n${exportLine}\n`, 'utf8');
+      }
+    }
+    return;
+  }
   const current = await readUserPathAsync();
   const entries = current
     .split(';')
     .map((s) => s.trim())
     .filter(Boolean);
-  const target = binDir();
   if (!entries.some((e) => e.toLowerCase() === target.toLowerCase())) {
     await setUserPath([...entries, target].join(';'));
   }
 }
 
 async function removeFromPath(): Promise<void> {
+  const target = binDir();
+  if (process.platform !== 'win32') {
+    for (const rc of posixShellProfiles()) {
+      let cur: string;
+      try {
+        cur = await fsp.readFile(rc, 'utf8');
+      } catch {
+        continue;
+      }
+      if (!cur.includes(target)) continue;
+      const lines = cur.split(/\r?\n/).filter((l) => !l.includes(target) && l.trim() !== '# Added by Lumen installer');
+      await fsp.writeFile(rc, lines.join('\n'), 'utf8');
+    }
+    return;
+  }
   const current = await readUserPathAsync();
   const entries = current
     .split(';')
     .map((s) => s.trim())
     .filter(Boolean);
-  const target = binDir().toLowerCase();
-  const next = entries.filter((e) => e.toLowerCase() !== target);
+  const targetLower = target.toLowerCase();
+  const next = entries.filter((e) => e.toLowerCase() !== targetLower);
   if (next.length !== entries.length) {
     await setUserPath(next.join(';'));
   }
@@ -715,11 +815,73 @@ export async function probe(): Promise<ProbeResult> {
   };
 }
 
+interface ResolvedAsset {
+  url: string;
+  name: string;
+  size?: number;
+  expectedSha256?: string;
+}
+
+function parseSha256Sums(body: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const line of body.split(/\r?\n/)) {
+    const m = line.trim().match(/^([0-9a-fA-F]{64})\s+\*?(.+)$/);
+    if (m) {
+      const hash = m[1].toLowerCase();
+      const file = path.basename(m[2].trim()).toLowerCase();
+      map.set(file, hash);
+    }
+  }
+  return map;
+}
+
+async function fetchReleaseText(url: string, timeoutMs = 6000): Promise<string> {
+  const { res, cleanup } = await requestWithRedirects(url, 'application/octet-stream', timeoutMs);
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    res.setEncoding('utf8');
+    res.on('data', (c) => (raw += c));
+    res.on('end', () => {
+      cleanup();
+      resolve(raw);
+    });
+    res.on('error', (err) => {
+      cleanup();
+      reject(err);
+    });
+  });
+}
+
+async function fileSha256(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const s = fs.createReadStream(filePath);
+    s.on('data', (chunk) => hash.update(chunk));
+    s.on('end', () => resolve(hash.digest('hex').toLowerCase()));
+    s.on('error', reject);
+  });
+}
+
+async function verifySha256IfKnown(filePath: string, expected?: string): Promise<void> {
+  if (!expected) return;
+  const actual = await fileSha256(filePath);
+  if (actual !== expected.toLowerCase()) {
+    try {
+      await fsp.rm(filePath, { force: true });
+    } catch {
+      // ignore
+    }
+    throw new Error(
+      `SHA-256 verification failed for ${path.basename(filePath)} (expected ${expected}, got ${actual}).`,
+    );
+  }
+}
+
 async function resolveAssetUrl(
   repo: string,
   tag: string,
   match: (name: string) => boolean,
-): Promise<{ url: string; name: string; size?: number }> {
+): Promise<ResolvedAsset> {
   const endpoint =
     tag === 'latest'
       ? `https://api.github.com/repos/${repo}/releases/latest`
@@ -741,12 +903,31 @@ async function resolveAssetUrl(
   if (!asset || (!asset.browser_download_url && !asset.url)) {
     throw new Error(`Asset not found in ${repo} (${tag}).`);
   }
+
+  let expectedSha256: string | undefined;
+  const sumsAsset = rel.assets?.find(
+    (a) => a.name && /^sha256sums(?:\.txt)?$/i.test(a.name),
+  );
+  if (sumsAsset && (sumsAsset.browser_download_url || sumsAsset.url)) {
+    try {
+      const sumsUrl =
+        getGithubToken() && sumsAsset.url
+          ? sumsAsset.url
+          : sumsAsset.browser_download_url || sumsAsset.url!;
+      const sumsBody = await fetchReleaseText(sumsUrl, 6000);
+      expectedSha256 = parseSha256Sums(sumsBody).get(asset.name!.toLowerCase());
+    } catch {
+      // Older or custom releases without accessible SHA256SUMS still work.
+    }
+  }
+
   return {
     // Private repo assets work reliably through API `url` with `Accept: application/octet-stream` when authenticated,
     // and public assets stream cleanly through `browser_download_url`.
     url: getGithubToken() && asset.url ? asset.url : asset.browser_download_url || asset.url!,
     name: asset.name!,
     size: asset.size,
+    expectedSha256,
   };
 }
 
@@ -973,10 +1154,23 @@ export async function install(
     token.throwIfAborted();
 
     // 1. Resolve all needed URLs / local artifacts in parallel
-    let lumenRemote: { url: string; name: string; size?: number } | null = null;
-    let lanceRemote: { url: string; name: string; size?: number } | null = null;
-    let extRemote: { url: string; name: string; size?: number } | null = null;
-    let llvmRemote: { url: string; name: string; size?: number } | null = null;
+    let lumenRemote: ResolvedAsset | null = null;
+    let lanceRemote: ResolvedAsset | null = null;
+    let extRemote: ResolvedAsset | null = null;
+    let llvmRemote: ResolvedAsset | null = null;
+
+    const matchLumenAsset = (n: string): boolean => {
+      const l = n.toLowerCase();
+      if (process.platform === 'win32') return l === 'lumen.exe' || l === 'lumen-windows-x86_64.exe';
+      if (process.platform === 'darwin') return l === 'lumen-macos-universal' || l === `lumen-darwin-${process.arch}` || l === 'lumen';
+      return l === `lumen-linux-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}` || l === 'lumen';
+    };
+    const matchLanceAsset = (n: string): boolean => {
+      const l = n.toLowerCase();
+      if (process.platform === 'win32') return l === 'lumenlance.exe';
+      if (process.platform === 'darwin') return l === 'lumenlance-macos-universal' || l === 'lumenlance';
+      return l === `lumenlance-linux-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}` || l === 'lumenlance';
+    };
 
     const localLumen = useLocalCore ? localLumenExe() : null;
     const localLance = useLocalCore ? localLanceExe() : null;
@@ -985,7 +1179,7 @@ export async function install(
 
     if (useLocalCore && !localLumen) {
       throw new Error(
-        `No local lumen.exe build found in workspace. Build Lumen or choose a GitHub tag.`,
+        `No local lumen build found in workspace. Build Lumen or choose a GitHub tag.`,
       );
     }
     if (useLocalExt && !localVsix) {
@@ -995,23 +1189,21 @@ export async function install(
     const resolveTasks: Array<Promise<void>> = [];
     if (!useLocalCore) {
       resolveTasks.push(
-        resolveAssetUrl(LUMEN_REPO, tag, (n) => n.toLowerCase() === 'lumen.exe').then((r) => {
+        resolveAssetUrl(LUMEN_REPO, tag, matchLumenAsset).then((r) => {
           lumenRemote = r;
           if (r.size) stats.total += r.size;
         }),
       );
       const lanceExtTag = extTag && extTag !== LOCAL_TAG ? extTag : 'latest';
       resolveTasks.push(
-        resolveAssetUrl(EXT_REPO, lanceExtTag, (n) => n.toLowerCase() === 'lumenlance.exe')
-          .catch(() =>
-            resolveAssetUrl(LUMEN_REPO, tag, (n) => n.toLowerCase() === 'lumenlance.exe'),
-          )
+        resolveAssetUrl(EXT_REPO, lanceExtTag, matchLanceAsset)
+          .catch(() => resolveAssetUrl(LUMEN_REPO, tag, matchLanceAsset))
           .then((r) => {
             lanceRemote = r;
             if (r.size) stats.total += r.size;
           })
           .catch(() => {
-            // Optional fallback: if tag omitted standalone lumenlance.exe, try workspace/bundled
+            // Optional fallback: if tag omitted standalone lumenlance, try workspace/bundled
             lanceRemote = null;
           }),
       );
@@ -1057,27 +1249,42 @@ export async function install(
     // Compiler
     if (localLumen) {
       parallelOps.push(
-        copyFileStreaming(localLumen, exePath(), token).then(() => {
-          setStage('core', localLance ? 'active' : 'done', 'lumen.exe staged');
+        copyFileStreaming(localLumen, exePath(), token).then(async () => {
+          if (process.platform !== 'win32') await fsp.chmod(exePath(), 0o755);
+          setStage('core', localLance ? 'active' : 'done', `${path.basename(exePath())} staged`);
         }),
       );
     } else if (lumenRemote) {
-      const r: { url: string; name: string } = lumenRemote;
+      const r: ResolvedAsset = lumenRemote;
       parallelOps.push(
-        streamDownload(r.url, exePath(), token, (d) => onDownloadDelta(d)),
+        streamDownload(r.url, exePath(), token, (d) => onDownloadDelta(d)).then(async () => {
+          await verifySha256IfKnown(exePath(), r.expectedSha256);
+          if (process.platform !== 'win32') await fsp.chmod(exePath(), 0o755);
+        }),
       );
     }
 
-    // LSP (lumenlance.exe)
+    // LSP (lumenlance)
     if (localLance) {
-      parallelOps.push(copyFileStreaming(localLance, lancePath(), token));
-    } else if (lanceRemote) {
-      const r: { url: string; name: string } = lanceRemote;
       parallelOps.push(
-        streamDownload(r.url, lancePath(), token, (d) => onDownloadDelta(d)),
+        copyFileStreaming(localLance, lancePath(), token).then(async () => {
+          if (process.platform !== 'win32') await fsp.chmod(lancePath(), 0o755);
+        }),
+      );
+    } else if (lanceRemote) {
+      const r: ResolvedAsset = lanceRemote;
+      parallelOps.push(
+        streamDownload(r.url, lancePath(), token, (d) => onDownloadDelta(d)).then(async () => {
+          await verifySha256IfKnown(lancePath(), r.expectedSha256);
+          if (process.platform !== 'win32') await fsp.chmod(lancePath(), 0o755);
+        }),
       );
     } else if (localLanceExe()) {
-      parallelOps.push(copyFileStreaming(localLanceExe()!, lancePath(), token));
+      parallelOps.push(
+        copyFileStreaming(localLanceExe()!, lancePath(), token).then(async () => {
+          if (process.platform !== 'win32') await fsp.chmod(lancePath(), 0o755);
+        }),
+      );
     }
 
     // VS Code extension download
@@ -1085,10 +1292,14 @@ export async function install(
       if (localVsix) {
         vsixToInstall = localVsix;
       } else if (extRemote) {
-        const r: { url: string; name: string } = extRemote;
+        const r: ResolvedAsset = extRemote;
         const dest = path.join(tmpRoot, r.name);
         vsixToInstall = dest;
-        parallelOps.push(streamDownload(r.url, dest, token, (d) => onDownloadDelta(d)));
+        parallelOps.push(
+          streamDownload(r.url, dest, token, (d) => onDownloadDelta(d)).then(() =>
+            verifySha256IfKnown(dest, r.expectedSha256),
+          ),
+        );
       }
     }
 
@@ -1105,10 +1316,14 @@ export async function install(
           );
         }
       } else if (llvmRemote) {
-        const r: { url: string; name: string } = llvmRemote;
+        const r: ResolvedAsset = llvmRemote;
         const zipDest = path.join(tmpRoot, LLVM_ASSET);
         llvmZipToExtract = zipDest;
-        parallelOps.push(streamDownload(r.url, zipDest, token, (d) => onDownloadDelta(d)));
+        parallelOps.push(
+          streamDownload(r.url, zipDest, token, (d) => onDownloadDelta(d)).then(() =>
+            verifySha256IfKnown(zipDest, r.expectedSha256),
+          ),
+        );
       }
     }
 
@@ -1141,12 +1356,12 @@ export async function install(
       postOps.push(
         (async () => {
           setStage('ext', 'active', path.basename(vsixFile));
-          const r = await runCommandAsync(
-            'cmd.exe',
-            ['/c', 'code', '--install-extension', vsixFile, '--force'],
-            60_000,
-            token,
-          );
+          const codeBin = findCodeCmd() || 'code';
+          const cmd =
+            process.platform === 'win32'
+              ? { bin: 'cmd.exe', args: ['/c', codeBin, '--install-extension', vsixFile, '--force'] }
+              : { bin: codeBin, args: ['--install-extension', vsixFile, '--force'] };
+          const r = await runCommandAsync(cmd.bin, cmd.args, 60_000, token);
           if (r.ok) {
             setStage('ext', 'done', path.basename(vsixFile));
           } else {
