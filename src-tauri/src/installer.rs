@@ -60,6 +60,7 @@ pub struct LocalProbeResult {
     pub local_details: LocalWorkspaceDetails,
     pub bin_dir: String,
     pub platform: String,
+    pub arch: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -589,6 +590,11 @@ pub fn probe_local() -> LocalProbeResult {
         local_details: details,
         bin_dir: bin_dir().to_string_lossy().to_string(),
         platform: node_platform().to_string(),
+        arch: if cfg!(target_arch = "aarch64") {
+            "aarch64".to_string()
+        } else {
+            "x86_64".to_string()
+        },
     }
 }
 

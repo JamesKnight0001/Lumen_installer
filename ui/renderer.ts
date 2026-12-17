@@ -34,6 +34,7 @@ interface LocalProbeResult {
   localDetails: LocalWorkspaceDetails;
   binDir: string;
   platform?: string;
+  arch?: string;
 }
 
 interface ReleaseInfo {
@@ -295,6 +296,11 @@ declare const __TAURI__: TauriGlobal | undefined;
     const llvmTitle = document.getElementById('llvmOptTitle');
     const llvmDesc = document.getElementById('llvmOptDesc');
     const footPlat = document.getElementById('footPlatform');
+    const archLabel = p.arch || 'x86_64';
+    const osLabel = isWin ? 'Windows' : p.platform === 'darwin' ? 'macOS' : 'Linux';
+    if (footPlat) {
+      footPlat.textContent = `${osLabel} ${archLabel}`;
+    }
     if (!isWin) {
       if (llvmTitle) {
         const chip = $('chipLlvm');
@@ -304,9 +310,6 @@ declare const __TAURI__: TauriGlobal | undefined;
       if (llvmDesc) {
         llvmDesc.innerHTML =
           'Uses bundled LLVM or system <code>clang</code> + <code>lld</code> for native ELF &amp; <code>.so</code> builds.';
-      }
-      if (footPlat) {
-        footPlat.textContent = p.platform === 'darwin' ? 'macOS Toolchain' : 'Linux Toolchain';
       }
     }
 
