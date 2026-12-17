@@ -1,4 +1,115 @@
+interface VersionLists {
+  lumen: string[];
+  ext: string[];
+}
+
+interface LocalWorkspaceDetails {
+  compiler: boolean;
+  lance: boolean;
+  ext: boolean;
+  llvm: boolean;
+}
+
+interface DoctorReport {
+  compilerVersion: string | null;
+  lancePresent: boolean;
+  llvmPresent: boolean;
+  driverReady: boolean;
+  cudaReady: boolean;
+  onPath: boolean;
+  hasCode: boolean;
+  binDir: string;
+}
+
+interface LocalProbeResult {
+  here: boolean;
+  lancePresent: boolean;
+  hasCode: boolean;
+  llvmHere: boolean;
+  driverReady: boolean;
+  cudaReady: boolean;
+  onPath: boolean;
+  installedVersion: string | null;
+  localWorkspace: boolean;
+  localDetails: LocalWorkspaceDetails;
+  binDir: string;
+  platform?: string;
+}
+
+interface ReleaseInfo {
+  versions: VersionLists;
+  privateOrOffline: boolean;
+  hasToken: boolean;
+  llvmAvailableRemote: boolean;
+}
+
+interface ActionResult {
+  ok: boolean;
+  canceled?: boolean;
+  message: string;
+}
+
+type StageStatus = 'pending' | 'active' | 'done' | 'skipped' | 'error';
+
+interface InstallStage {
+  id: string;
+  label: string;
+  detail?: string;
+  status: StageStatus;
+}
+
+interface ProgressUpdate {
+  status: string | null;
+  progress: number | null;
+  speedBps?: number | null;
+  downloadedBytes?: number | null;
+  totalBytes?: number | null;
+  stages?: InstallStage[];
+}
+
+interface TauriGlobal {
+  core: {
+    invoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T>;
+  };
+  event: {
+    listen<T = unknown>(event: string, cb: (ev: { payload: T }) => void): Promise<() => void>;
+  };
+  window: {
+    getCurrentWindow(): {
+      minimize(): Promise<void>;
+      close(): Promise<void>;
+      startDragging(): Promise<void>;
+    };
+  };
+}
+
+declare const __TAURI__: TauriGlobal | undefined;
+
 (() => {
+  const tauri = (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
+  if (!tauri) {
+    throw new Error('Tauri global API unavailable');
+  }
+
+  const api = {
+    minimize: () => void tauri.window.getCurrentWindow().minimize(),
+    close: () => void tauri.window.getCurrentWindow().close(),
+    startDrag: () => void tauri.window.getCurrentWindow().startDragging(),
+    probeLocal: () => tauri.core.invoke<LocalProbeResult>('probe_local'),
+    fetchReleases: () => tauri.core.invoke<ReleaseInfo>('fetch_releases'),
+    doctor: () => tauri.core.invoke<DoctorReport>('run_doctor'),
+    openUrl: (url: string) => void tauri.core.invoke('open_url', { url }),
+    openFolder: (target?: string) =>
+      tauri.core.invoke<boolean>('open_folder', { target: target ?? null }),
+    install: (tag: string, extTag: string | null, withLlvm: boolean) =>
+      tauri.core.invoke<ActionResult>('install', { tag, extTag, withLlvm }),
+    cancel: () => tauri.core.invoke<void>('cancel_install'),
+    uninstall: () => tauri.core.invoke<ActionResult>('uninstall'),
+    onProgress: (cb: (u: ProgressUpdate) => void) => {
+      void tauri.event.listen<ProgressUpdate>('progress', (ev) => cb(ev.payload));
+    },
+  };
+
   const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
     const el = document.getElementById(id);
     if (!el) throw new Error(`Missing element #${id}`);
@@ -192,7 +303,7 @@
       }
       if (llvmDesc) {
         llvmDesc.innerHTML =
-          'Uses system <code>clang</code> (or bundled LLVM) for native ELF &amp; <code>.so</code> builds.';
+          'Uses bundled LLVM or system <code>clang</code> + <code>lld</code> for native ELF &amp; <code>.so</code> builds.';
       }
       if (footPlat) {
         footPlat.textContent = p.platform === 'darwin' ? 'macOS Toolchain' : 'Linux Toolchain';
@@ -208,7 +319,6 @@
     chipLlvm.className = p.llvmHere ? 'chip ok' : 'chip';
 
     const chkLlvm = $<HTMLInputElement>('chkLlvm');
-    // Default ON if LLVM is missing, OFF if already installed (user can still toggle ON to repair)
     chkLlvm.checked = !p.llvmHere;
 
     const chkExt = $<HTMLInputElement>('chkExt');
@@ -280,8 +390,8 @@
 
   const refreshAll = async () => {
     $('releaseState').textContent = 'Checking GitHub...';
-    const localPromise = window.lumen.probeLocal().then(applyLocalProbe);
-    const remotePromise = window.lumen.fetchReleases().then(applyReleaseInfo);
+    const localPromise = api.probeLocal().then(applyLocalProbe);
+    const remotePromise = api.fetchReleases().then(applyReleaseInfo);
     await Promise.allSettled([localPromise, remotePromise]);
   };
 
@@ -360,11 +470,11 @@
       if (me.button !== 0) return;
       const target = me.target as HTMLElement | null;
       if (target && target.closest('button, .win-controls, input, select')) return;
-      window.lumen.startDrag?.();
+      api.startDrag();
     });
   }
-  $('btnMin').addEventListener('click', () => window.lumen.minimize());
-  $('btnClose').addEventListener('click', () => window.lumen.close());
+  $('btnMin').addEventListener('click', () => api.minimize());
+  $('btnClose').addEventListener('click', () => api.close());
   $('btnRefresh').addEventListener('click', () => {
     void refreshAll();
   });
@@ -382,11 +492,11 @@
   });
 
   $('btnOpenFolderIdle').addEventListener('click', () => {
-    void window.lumen.openFolder(localState?.binDir);
+    void api.openFolder(localState?.binDir);
   });
 
   $('btnDoneFolder').addEventListener('click', () => {
-    void window.lumen.openFolder(localState?.binDir);
+    void api.openFolder(localState?.binDir);
   });
 
   $('btnCopyCmd').addEventListener('click', async () => {
@@ -417,27 +527,36 @@
     $('stageList').innerHTML = '';
     setView('busy');
 
-    const res = await window.lumen.install(tag, extTag, withLlvm);
-    await refreshAll();
+    try {
+      const res = await api.install(tag, extTag, withLlvm);
+      await refreshAll();
 
-    if (res.canceled) {
-      showDoneScreen({
-        kind: 'warn',
-        title: 'Installation Cancelled',
-        message: res.message,
-      });
-    } else if (res.ok) {
-      showDoneScreen({
-        kind: 'ok',
-        title: 'Lumen Toolchain Ready',
-        message: res.message,
-        cmd: 'lumen doctor --json',
-      });
-    } else {
+      if (res.canceled) {
+        showDoneScreen({
+          kind: 'warn',
+          title: 'Installation Cancelled',
+          message: res.message,
+        });
+      } else if (res.ok) {
+        showDoneScreen({
+          kind: 'ok',
+          title: 'Lumen Toolchain Ready',
+          message: res.message,
+          cmd: 'lumen doctor --json',
+        });
+      } else {
+        showDoneScreen({
+          kind: 'err',
+          title: 'Installation Issue',
+          message: res.message,
+          cmd: 'lumen doctor --json',
+        });
+      }
+    } catch (err) {
       showDoneScreen({
         kind: 'err',
-        title: 'Installation Issue',
-        message: res.message,
+        title: 'Installation Error',
+        message: err instanceof Error ? err.message : String(err),
         cmd: 'lumen doctor --json',
       });
     }
@@ -446,11 +565,11 @@
   $('btnCancel').addEventListener('click', () => {
     $('btnCancel').setAttribute('disabled', 'true');
     $('busyStatus').textContent = 'Cancelling & cleaning temporary files...';
-    void window.lumen.cancel();
+    void api.cancel();
   });
 
   $('btnDoctor').addEventListener('click', async () => {
-    const d = await window.lumen.doctor();
+    const d = await api.doctor();
     const healthy = Boolean(d.compilerVersion && d.onPath);
     showDoneScreen({
       kind: healthy ? 'ok' : 'warn',
@@ -470,7 +589,7 @@
     $('stageList').innerHTML = '';
     setView('busy');
 
-    const res = await window.lumen.uninstall();
+    const res = await api.uninstall();
     await refreshAll();
     showDoneScreen({
       kind: res.ok ? 'ok' : 'err',
@@ -485,16 +604,16 @@
     setView('idle');
   });
 
-  $('btnDoneClose').addEventListener('click', () => window.lumen.close());
+  $('btnDoneClose').addEventListener('click', () => api.close());
 
   $('lnkRepo').addEventListener('click', () =>
-    window.lumen.openUrl('https://github.com/JamesKnight0001/Lumen'),
+    api.openUrl('https://github.com/JamesKnight0001/Lumen'),
   );
   $('lnkReleases').addEventListener('click', () =>
-    window.lumen.openUrl('https://github.com/JamesKnight0001/Lumen/releases'),
+    api.openUrl('https://github.com/JamesKnight0001/Lumen/releases'),
   );
 
-  window.lumen.onProgress((u) => {
+  api.onProgress((u) => {
     if (u.status) $('busyStatus').textContent = u.status;
     if (typeof u.progress === 'number') {
       const pct = Math.min(100, Math.max(0, Math.round(u.progress)));
@@ -512,6 +631,5 @@
     if (u.stages) renderStages(u.stages);
   });
 
-  // Boot: immediate local probe, parallel background GitHub check
   void refreshAll();
 })();

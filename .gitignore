@@ -1,7 +1,7 @@
 node_modules/
-app/
 dist/
-native/target/
+ui/renderer.js
+src-tauri/target/
 *.log
 .DS_Store
 Thumbs.db

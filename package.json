@@ -1,66 +1,17 @@
 {
   "name": "lumen-installer",
-  "version": "1.7.0",
-  "description": "Installer for the Lumen programming language, Lumenlance LSP, LLVM/driver toolchain, and VS Code extension",
+  "version": "2.0.0",
+  "description": "Fast, lightweight Tauri 2.0 installer for Lumen, Lumenlance LSP, LLVM native toolchain, and VS Code extension",
   "author": "JamesKnight0001",
   "license": "MIT",
-  "main": "app/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && node scripts/copy-assets.js",
-    "start": "npm run build && electron .",
-    "watch": "tsc -w",
-    "dist": "npm run build && electron-builder --win --x64",
-    "dist:linux": "npm run build && electron-builder --linux AppImage deb tar.gz",
-    "dist:native": "npm run build && cargo build --release --manifest-path native/Cargo.toml"
+    "build:ui": "tsc -p tsconfig.ui.json",
+    "dev": "npm run build:ui && tauri dev",
+    "build": "npm run build:ui && tauri build",
+    "build:exe": "npm run build:ui && tauri build --no-bundle"
   },
   "devDependencies": {
-    "@types/node": "^20.14.0",
-    "electron": "^31.0.0",
-    "electron-builder": "^24.13.3",
+    "@tauri-apps/cli": "^2.2.0",
     "typescript": "^5.5.0"
-  },
-  "build": {
-    "appId": "dev.lumen.installer",
-    "productName": "Lumen Installer",
-    "directories": {
-      "output": "dist",
-      "buildResources": "build"
-    },
-    "files": [
-      "app/**/*",
-      "build/icon.*"
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "portable",
-          "arch": ["x64"]
-        }
-      ],
-      "icon": "build/icon.ico",
-      "signAndEditExecutable": false
-    },
-    "linux": {
-      "target": [
-        {
-          "target": "AppImage",
-          "arch": ["x64", "arm64"]
-        },
-        {
-          "target": "deb",
-          "arch": ["x64", "arm64"]
-        },
-        {
-          "target": "tar.gz",
-          "arch": ["x64", "arm64"]
-        }
-      ],
-      "category": "Development",
-      "icon": "build/icon.png",
-      "artifactName": "LumenInstaller-${arch}.${ext}"
-    },
-    "portable": {
-      "artifactName": "LumenInstaller.exe"
-    }
   }
 }
