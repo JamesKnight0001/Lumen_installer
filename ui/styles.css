@@ -13,22 +13,22 @@
 
 :root {
   color-scheme: dark;
-  --bg: #06070d;
-  --surface: #10111b;
-  --surface-2: #1c1d2a;
-  --line: #2c2e3c;
+  --bg: #070c19;
+  --surface: #101b30;
+  --surface-2: #1b2a44;
+  --line: #273957;
   --fg: #e2e3ef;
   --strong: #fafaff;
   --muted: #b7bacd;
   --dim: #9498af;
-  --brand: #ad9bff;
-  --ink: #bbadff;
-  --code: #0d0f19;
+  --brand: #60f3ef;
+  --ink: #80fafa;
+  --code: #0a1224;
   --blue: #84caff;
   --ok: #8be4c3;
   --warn: #ffbc87;
   --error: #ff95ad;
-  --tint: linear-gradient(100deg, #87c6ff 5%, #ac9aff 42%, #dc9aff 68%, #ffb3ca);
+  --tint: linear-gradient(100deg, #bcffff, #50f8ef 52%, #76bdff);
   --mono: "JetBrains Mono", monospace;
   --expo: cubic-bezier(.16, 1, .3, 1);
   --spring: cubic-bezier(.34, 1.56, .64, 1);
@@ -138,9 +138,9 @@ main {
   overflow: hidden;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 60% 43% at 50% 68%, #6d44ff42, transparent),
-    radial-gradient(ellipse 40% 46% at 97% 47%, #7c21c235, transparent),
-    radial-gradient(ellipse 40% 45% at 3% 54%, #234ece50, transparent);
+    radial-gradient(ellipse 60% 43% at 50% 68%, #2664ff21, transparent),
+    radial-gradient(ellipse 40% 46% at 97% 47%, #504bdf40, transparent),
+    radial-gradient(ellipse 40% 45% at 3% 54%, #13628b2c, transparent);
   mask-image: linear-gradient(transparent, black 14%, black 72%, transparent);
 }
 .sky canvas {
@@ -389,8 +389,8 @@ input:hover { box-shadow: 0 0 0 5px #997bff23; }
   border: 1px solid color-mix(in srgb, var(--fg) 22%, transparent);
 }
 .actions .primary {
-  background: var(--strong);
-  color: var(--bg);
+  background: linear-gradient(110deg, #d6caff, #91fffa);
+  color: #091326;
   border-color: transparent;
   position: relative;
   overflow: hidden;
@@ -635,4 +635,42 @@ main[data-view="done"]:has(#doctorMatrix:not([hidden])) {
 .paused .sky canvas { translate: none !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+.titlebar { border-bottom: 1px solid var(--line); }
+#viewIdle .hero {
+  position: relative;
+  align-items: flex-start;
+  text-align: left;
+  gap: clamp(7px, 1.6vh, 14px);
+}
+#headline { font-size: clamp(32px, 6.6vw, 46px); font-weight: 800; }
+h1 em { font-style: italic; padding-right: .15em; }
+.craft {
+  position: absolute;
+  right: -5%;
+  width: 44%;
+  pointer-events: none;
+  filter: drop-shadow(0 0 14px #1bdfff38);
+  animation: flight 5s ease-in-out infinite alternate;
+}
+@keyframes flight { to { translate: 4px -6px; } }
+.card {
+  border-radius: 16px;
+  border-color: color-mix(in srgb, var(--brand) 32%, var(--line));
+  box-shadow: 0 10px 45px #1868db18, inset 0 1px #ffffff12;
+}
+.sky::after {
+  content: '';
+  position: absolute;
+  inset: 36% -50% 0;
+  background: linear-gradient(#38ecff40 1px, transparent 1px),
+    linear-gradient(90deg, #38ecff40 1px, transparent 1px);
+  background-size: 46px 22px;
+  transform: perspective(170px) rotateX(58deg);
+  mask-image: linear-gradient(transparent, black);
+}
+@media (max-width: 550px) {
+  #viewIdle .hero p { font-size: 12px; }
+  .craft { width: 40%; right: -2%; }
 }

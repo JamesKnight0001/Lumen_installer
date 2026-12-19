@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to attach Tauri installers to (e.g. v2.1.0)'
+        description: 'Release tag to attach Tauri installers to (e.g. v2.2.0)'
         required: true
         type: string
-        default: 'v2.1.0'
+        default: 'v2.2.0'
 
 jobs:
   build-linux:
@@ -119,7 +119,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             TAG="$GITHUB_REF_NAME"
           else
-            TAG="${INPUT_TAG:-v2.1.0}"
+            TAG="${INPUT_TAG:-v2.2.0}"
           fi
           VERSION="${TAG#v}"
 
