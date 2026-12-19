@@ -16,7 +16,7 @@
   </svg>
   <header class="titlebar">
     <div class="brand"><img src="lumen.svg" alt="" width="34" height="30" />Lumen <span>Installer</span></div>
-    <span class="version">v2.2.0</span>
+    <span class="version">v2.3.0</span>
     <div class="win-controls">
       <button id="btnMotion" title="Pause animations" aria-label="Pause animations">
         <svg viewBox="0 0 24 24"><path class="pause" d="M8 6v12m8-12v12" stroke-width="3"/><path class="play" d="m7 5 11 7-11 7z"/></svg>
@@ -35,20 +35,17 @@
     </div>
   </header>
 
+  <aside aria-hidden="true"><img src="summit.webp" alt=""/><div class="sky"><canvas></canvas></div></aside>
   <main data-view="idle">
-    <div class="sky" aria-hidden="true">
-      <canvas></canvas><i></i><i></i><i></i>
-    </div>
     <section id="viewIdle" aria-labelledby="headline">
       <div class="hero">
-        <img class="craft" src="launch.svg" alt="" />
+        <h1 id="headline"><span id="verb">Install</span> Lumen</h1>
         <label class="release picker" title="Choose a toolchain release">
           <span class="beacon"></span>
           <select id="selLumen" aria-label="Toolchain release" disabled><option>Checking releases…</option></select>
           <svg><use href="#chevron"/></svg>
         </label>
-        <h1 id="headline"><span id="verb">Install</span> <em>Lumen.</em></h1>
-        <p>Run scripts or compile native apps.<br>Includes the compiler and Lumenlance.</p>
+        <p>The compiler and Lumenlance language server are included.</p>
       </div>
 
       <div class="card">
@@ -58,7 +55,7 @@
             <rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/>
           </svg>
           <label for="chkLlvm">
-            <span id="llvmOptTitle">Native LLVM + kernel linker</span>
+            <span id="llvmOptTitle">LLVM toolchain + kernel linker</span>
             <span class="chip" id="chipLlvm" hidden>Installed</span>
             <small id="llvmOptDesc">Build .exe and .sys files with clang and lld (~80 MB).</small>
           </label>
@@ -83,6 +80,7 @@
           <div>Install location<code id="destPath">Checking folder…</code></div>
           <button id="btnOpenFolderIdle" class="subtle" title="Open installation folder">Open <svg><use href="#arrow"/></svg></button>
         </div>
+        <div class="inventory">Detected on this computer</div>
         <div class="health" role="group" aria-label="Detected components">
           <span id="pillCompiler">Compiler</span><span id="pillLsp">LSP</span>
           <span id="pillLlvm">LLVM</span><span id="pillDriver">Linker</span>

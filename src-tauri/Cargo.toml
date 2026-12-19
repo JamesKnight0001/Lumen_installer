@@ -1,6 +1,6 @@
 [package]
 name = "lumen-installer"
-version = "2.2.0"
+version = "2.3.0"
 description = "Fast, lightweight Tauri 2.0 installer for Lumen, Lumenlance LSP, LLVM native toolchain, and VS Code extension"
 authors = ["JamesKnight0001"]
 license = "MIT"

@@ -11,7 +11,7 @@ function mountSky(canvas: HTMLCanvasElement) {
   observer.observe(canvas);
 
   // Keep the form still while the stars follow the pointer.
-  const area = canvas.closest("main")!;
+  const area = document.body;
   area.addEventListener("pointermove", event => {
     if (event.pointerType !== "mouse" || document.documentElement.classList.contains("paused")) return;
     const x = event.clientX / window.innerWidth - 0.5;
@@ -24,6 +24,7 @@ function mountSky(canvas: HTMLCanvasElement) {
 function drawStars(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
+  if (!w || !h) return;
   const scale = Math.min(window.devicePixelRatio, 2, 2560 / w);
   canvas.width = Math.round(w * scale);
   canvas.height = Math.round(h * scale);
