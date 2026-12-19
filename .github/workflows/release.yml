@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to attach Tauri installers to (e.g. v2.0.0)'
+        description: 'Release tag to attach Tauri installers to (e.g. v2.1.0)'
         required: true
         type: string
-        default: 'v2.0.0'
+        default: 'v2.1.0'
 
 jobs:
   build-linux:
@@ -96,7 +96,7 @@ jobs:
 
   publish:
     needs: [build-linux, build-windows]
-    if: always() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -119,23 +119,26 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             TAG="$GITHUB_REF_NAME"
           else
-            TAG="${INPUT_TAG:-v2.0.0}"
+            TAG="${INPUT_TAG:-v2.1.0}"
           fi
-          TITLE="Lumen Installer ${TAG#v}"
-          gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --title "$TITLE" --notes "Lumen Installer ${TAG#v} (Tauri 2.0)"
+          VERSION="${TAG#v}"
 
-          mapfile -t FILES < <(find dist -type f \( -name '*.AppImage' -o -name '*.deb' -o -name 'LumenInstaller.exe' \) | sort)
-          [ "${#FILES[@]}" -gt 0 ] || { echo "No installer artifacts found" >&2; exit 1; }
-          gh release upload "$TAG" "${FILES[@]}" --clobber
-
-          python3 - <<'PY'
-          import hashlib, pathlib
-          dist = pathlib.Path("dist")
-          entries = {}
-          for p in sorted(dist.rglob("*")):
-              if p.is_file() and (p.name.endswith(".AppImage") or p.name.endswith(".deb") or p.name == "LumenInstaller.exe"):
-                  entries[p.name] = hashlib.sha256(p.read_bytes()).hexdigest().lower()
-          (dist / "SHA256SUMS").write_text("\n".join(f"{h}  {k}" for k, h in sorted(entries.items())) + "\n", encoding="utf-8")
-          PY
-          gh release upload "$TAG" dist/SHA256SUMS --clobber
+          # Match GitHub's download filenames before computing the checksums.
+          cd dist
+          for file in *" "*; do
+            [[ -f "$file" ]] || continue
+            mv -- "$file" "${file// /.}"
+          done
+          for file in LumenInstaller.exe \
+            "Lumen.Installer_${VERSION}_"{amd64,aarch64}.AppImage \
+            "Lumen.Installer_${VERSION}_"{amd64,arm64}.deb; do
+            [[ -s "$file" ]] || { echo "Missing installer: $file" >&2; exit 1; }
+          done
+          FILES=(*.AppImage *.deb LumenInstaller.exe)
+          sha256sum "${FILES[@]}" > SHA256SUMS
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" SHA256SUMS --clobber
+          else
+            gh release create "$TAG" --verify-tag --title "Lumen Installer $VERSION" \
+              --notes "Lumen Installer $VERSION (Tauri 2.0)" "${FILES[@]}" SHA256SUMS
+          fi
