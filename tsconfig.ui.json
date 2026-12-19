@@ -4,7 +4,8 @@
     "lib": ["ES2022", "DOM"],
     "strict": true,
     "skipLibCheck": true,
-    "noEmitOnError": true
+    "noEmitOnError": true,
+    "outFile": "ui/renderer.js"
   },
-  "files": ["ui/renderer.ts"]
+  "files": ["ui/aurora.ts", "ui/renderer.ts"]
 }
