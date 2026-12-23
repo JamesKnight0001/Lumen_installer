@@ -54,6 +54,18 @@ async function check(browser) {
     await page.waitForTimeout(1050);
     await page.screenshot({ path: 'dist/' + name + '.png' });
   };
+  // Exercise both compositions and verify motion on the actual illustration.
+  await page.setViewportSize({ width: 960, height: 690 });
+  await page.locator('body > aside .vista').waitFor();
+  await capture('desktop');
+  const animated = await page.evaluate(() => {
+    const parts = ['.gaze', '.chest', '.eye', '.ear', '.ribbon', '.plume'];
+    return parts.map(selector => document.querySelector(selector).getAnimations()
+      .some(anim => anim.playState === 'running' && anim.effect.getKeyframes().length > 1));
+  });
+  assert.ok(animated.every(Boolean), 'Each part of the seated wolf must animate');
+  await page.setViewportSize({ width: 640, height: 720 });
+  await page.locator('#viewIdle aside .vista').waitFor();
   await capture('setup');
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
   const first = await theme();
@@ -64,6 +76,8 @@ async function check(browser) {
   await click('btnMotion');
   const running = () => page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running').length);
   assert.equal(await running(), 0);
+  assert.ok(await page.locator('.gaze').evaluate(el => el.getAnimations()
+    .some(anim => anim.playState === 'paused')));
   await click('btnMotion');
   assert.ok(await running() > 0);
   await page.selectOption('#selLumen', 'v0.87.0');

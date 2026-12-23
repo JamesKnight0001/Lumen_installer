@@ -130,7 +130,7 @@ declare const __TAURI__: TauriGlobal | undefined;
   let localState: LocalProbeResult | null = null;
   let scanId = 0;
 
-  mountSky(document.querySelector('canvas')!);
+  mountSky(document.querySelector('aside')!);
 
   const setButtonHint = (id: string, hint: string) => {
     $(id).title = hint;

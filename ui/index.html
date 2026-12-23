@@ -35,7 +35,84 @@
     </div>
   </header>
 
-  <aside aria-hidden="true"><img src="summit.webp" alt=""/><div class="sky"><canvas></canvas></div></aside>
+  <aside aria-hidden="true">
+    <svg class="vista" viewBox="0 0 360 690">
+      <defs>
+        <linearGradient id="twilight" x2="0" y2="1">
+          <stop stop-color="var(--zenith)"/>
+          <stop offset=".58" stop-color="var(--dusk)"/>
+          <stop offset="1" stop-color="var(--mist)"/>
+        </linearGradient>
+        <linearGradient id="moonlight" x2=".35" y2="1">
+          <stop stop-color="var(--lunar)"/>
+          <stop offset="1" stop-color="var(--lunar)" stop-opacity=".12"/>
+        </linearGradient>
+        <path id="star" d="M0 -8L1.6 -2L7 0L1.6 2L0 8L-1.6 2L-7 0L-1.6 -2Z"/>
+      </defs>
+      <path d="M-500 -120H860V548H-500Z" fill="url(#twilight)"/>
+      <g fill="var(--lunar)">
+        <g class="twinkle"><use href="#star" x="107" y="119"/><use href="#star" x="313" y="264"/></g>
+        <use href="#star" x="42" y="242"/>
+        <circle cx="174" cy="60" r="1.8"/><circle cx="61" cy="78" r="1"/>
+        <circle cx="276" cy="242" r="1.5"/><circle cx="124" cy="266" r="1.5"/>
+        <circle cx="70" cy="177" r="2"/><circle cx="332" cy="66" r="1.5"/>
+        <path class="meteor" d="M0 0L87 -37L6 -1Z"/>
+      </g>
+      <g transform="translate(266 152)">
+        <circle r="67" fill="url(#moonlight)"/>
+        <path d="M-65 -16A67 67 0 0 1 66 -11" fill="none" stroke="var(--lunar)" stroke-width="1.5"/>
+        <ellipse rx="133" ry="11" transform="rotate(-16)" stroke="var(--lunar)" stroke-width="1.1" opacity=".8" fill="none"/>
+        <circle class="satellite" cx="-100" cy="22" r="4" fill="var(--lunar)"/>
+      </g>
+      <path fill="var(--ridge)" d="M-500 335L-93 405L53 301L99 336L125 330L200 385L326 319L414 349L860 283V575H-500Z"/>
+      <path fill="var(--dusk)" d="M-48 373L53 301L25 340L43 332ZM266 350L326 319L306 347L320 341Z"/>
+      <path fill="var(--valley)" d="M-500 358L-23 370L52 409L99 396L250 450L404 351L860 407V610H-500Z"/>
+      <path fill="var(--crag)" d="M-500 461L-20 421L122 481L194 459L298 477L418 422L860 495V610H-500Z"/>
+      <path fill="var(--ground)" d="M-500 607L360 512L860 498V1900H-500Z"/>
+      <path fill="var(--rim)" d="M-500 604L360 510L860 496V500L360 514L-500 608Z"/>
+      <path fill="var(--crag)" opacity=".45" d="M-34 591L247 542L150 571L344 547L196 590L251 566ZM109 635L346 572L264 611L309 587Z"/>
+      <ellipse cx="174" cy="534" rx="103" ry="5" transform="rotate(-6 174 534)" fill="#0b1744" opacity=".46"/>
+
+      <!-- Seated in profile. The paws and haunch stay anchored to the ledge. -->
+      <g transform="rotate(-6 174 534)">
+        <path fill="#678dcc" d="M201 377L233 384L237 509L257 514Q265 517 264 531H226Q220 529 219 517Z"/>
+        <g class="plume">
+          <path fill="#fffdf6" d="M137 487Q98 481 71 510Q43 537 8 514Q30 555 77 544L63 551Q105 550 142 516Z"/>
+          <path fill="#98bbf1" d="M136 504Q92 533 68 534L80 529Q44 539 8 514Q30 555 77 544L63 551Q105 550 142 516Z"/>
+        </g>
+        <g class="chest">
+          <path fill="#fffdf6" d="M101 495Q99 456 132 421Q157 395 165 353L157 357Q170 318 194 308L232 334Q250 376 227 416L229 401Q207 434 201 481L181 509L155 493Z"/>
+          <path fill="#98bbf1" d="M136 475Q178 438 186 386L163 396L207 345L232 334Q250 376 227 416L229 401Q207 434 201 481L181 509L155 493Z"/>
+        </g>
+        <path fill="#fffdf6" d="M154 444Q116 437 102 474Q85 523 120 533H196Q199 520 179 516L157 510Q194 472 154 444Z"/>
+        <path fill="#98bbf1" d="M127 533Q103 528 104 494Q110 518 141 516L159 517L146 522L183 525L187 533Z"/>
+        <path fill="#fffdf6" d="M180 381L214 398L210 512L230 518Q237 520 237 533H199Q191 531 192 521L181 434Q170 406 180 381Z"/>
+        <path fill="#98bbf1" d="M177 391L196 413L200 516L220 525H193L181 434Z"/>
+        <g class="gaze">
+          <path fill="#eef7ff" d="M161 349L173 307L159 316L186 278L226 292L248 343L226 384L225 366L205 388L179 361Z"/>
+          <g transform="translate(211 303) rotate(-56) scale(.62) translate(-777 -197)">
+            <path fill="#739fdf" d="M755 170L743 119L798 163Z"/>
+            <path fill="#fffdf6" d="M675 196L735 155Q794 140 826 190L886 208L875 227L856 231L843 246L802 245L748 262L759 245L685 254L711 230L674 229L700 209Z"/>
+            <path fill="#98bbf1" d="M685 254L752 204L802 222L778 226L803 233L848 236L843 246L802 245L748 262L759 245Z"/>
+            <g class="ear">
+              <path fill="#fffdf6" d="M726 175L695 101Q742 116 766 163Z"/>
+              <path fill="#142753" d="M720 151L695 101L747 139L719 128Z"/>
+            </g>
+            <path fill="#142753" d="M858 200L887 207L878 223L868 221ZM800 220L875 226L855 232Z"/>
+            <g class="eye">
+              <path fill="#142753" d="M776 173L815 189L823 204L799 197Z"/>
+              <path fill="#13f5ff" d="M795 185L813 191L818 199L803 195Z"/>
+            </g>
+          </g>
+          <path class="ribbon-back" fill="#df4215" d="M177 339C124 340 126 386 58 371C107 400 147 356 177 351Z"/>
+          <path class="ribbon" fill="#ff811e" d="M181 339C132 314 113 360 70 347Q53 337 36 359Q51 349 68 362C119 384 139 332 181 355Z"/>
+          <path fill="#ff7117" d="M171 332Q204 347 239 325L243 345Q213 368 170 350Z"/>
+          <path fill="#d64313" d="M173 339Q197 355 223 346L207 354L174 350Z"/>
+          <path fill="#ff9837" d="M168 333L185 331L191 347L172 357L163 349Z"/>
+        </g>
+      </g>
+    </svg>
+  </aside>
   <main data-view="idle">
     <section id="viewIdle" aria-labelledby="headline">
       <div class="hero">

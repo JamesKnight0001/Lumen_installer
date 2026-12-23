@@ -6,7 +6,7 @@ A Tauri desktop installer for the [Lumen](https://github.com/JamesKnight0001/Lum
 
 Use the release picker above **Install Lumen** to choose a build. Select the optional LLVM toolchain and VS Code extension, then click **Install Lumen**. If Lumen is already installed, the installer offers **Update or repair**. Hover over a component or focus it with Tab to see its status, or open **Toolchain Doctor** for the full report.
 
-The title bar includes theme, animation and refresh controls. Theme and motion preferences persist between sessions. System reduced motion turns animations off automatically. The logo, Inter and JetBrains Mono fonts, and animated sky ship with the UI and work offline.
+The title bar includes theme, animation and refresh controls. Theme and motion preferences persist between sessions. System reduced motion turns animations off automatically. The logo, Inter and JetBrains Mono fonts, and animated moonlit wolf scene ship with the UI and work offline. The illustration sits beside the options in wide windows and moves into the setup banner below 800 pixels.
 
 On Windows, setup downloads `lumen.exe` and the `lumenlance.exe` language server, drops them in
 `%LOCALAPPDATA%\Lumen\bin`, adds that to your user `PATH`, and can optionally
