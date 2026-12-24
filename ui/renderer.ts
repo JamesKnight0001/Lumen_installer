@@ -129,6 +129,8 @@ declare const __TAURI__: TauriGlobal | undefined;
   const cancel = $<HTMLButtonElement>('btnCancel');
   let localState: LocalProbeResult | null = null;
   let scanId = 0;
+  let userTouchedLlvm = false;
+  let userTouchedExt = false;
 
   mountSky(document.querySelector('aside')!);
 
@@ -271,9 +273,13 @@ declare const __TAURI__: TauriGlobal | undefined;
     $('verb').textContent = p.here ? 'Manage' : 'Install';
     $('installLabel').textContent = p.here ? 'Update or repair' : 'Install Lumen';
     $('chipLlvm').hidden = !p.llvmHere;
-    llvmToggle.checked = !p.llvmHere;
-    extToggle.checked = p.hasCode;
-    $('extPickerWrap').hidden = !p.hasCode;
+    if (!userTouchedLlvm) llvmToggle.checked = !p.llvmHere;
+    if (!userTouchedExt) {
+      extToggle.checked = p.hasCode;
+      $('extPickerWrap').hidden = !p.hasCode;
+    } else {
+      $('extPickerWrap').hidden = !extToggle.checked;
+    }
   };
 
   const refreshAll = async () => {
@@ -340,7 +346,7 @@ declare const __TAURI__: TauriGlobal | undefined;
     $('doneTitle').textContent = opts.title;
     $('doneMsg').textContent = opts.message;
     $('cmdBox').hidden = $('btnDoneFolder').hidden = Boolean(opts.removed);
-    $('cmdText').textContent = 'lumen doctor --json';
+    $('cmdText').textContent = opts.doctor ? 'lumen doctor' : 'lumen --version';
     $('btnCopyCmd').textContent = 'Copy';
 
     const matrix = $('doctorMatrix');
@@ -403,7 +409,12 @@ declare const __TAURI__: TauriGlobal | undefined;
     void refreshAll();
   });
 
+  llvmToggle.addEventListener('change', () => {
+    userTouchedLlvm = true;
+  });
+
   extToggle.addEventListener('change', () => {
+    userTouchedExt = true;
     $('extPickerWrap').hidden = !extToggle.checked;
   });
 
@@ -451,6 +462,7 @@ declare const __TAURI__: TauriGlobal | undefined;
   };
 
   const startAction = async (remove: boolean) => {
+    if (main.dataset.view === 'busy') return;
     if (remove) showBusy('Removing', 'Uninstalling Lumen…');
     else showBusy('Installing', 'Preparing installation…', true);
     try {
@@ -484,6 +496,7 @@ declare const __TAURI__: TauriGlobal | undefined;
   });
 
   $('btnDoctor').addEventListener('click', async () => {
+    if (main.dataset.view === 'busy') return;
     showBusy('Checking', 'Checking installed tools…');
     try {
       const d = await api.doctor();

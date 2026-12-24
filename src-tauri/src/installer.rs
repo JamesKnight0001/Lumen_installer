@@ -613,7 +613,7 @@ pub fn run_doctor() -> DoctorReport {
 
 fn build_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent("LumenInstaller/2.0.0")
+        .user_agent(concat!("LumenInstaller/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())
@@ -729,7 +729,7 @@ pub async fn fetch_releases() -> ReleaseInfo {
 fn parse_sha256_sums(body: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
     for line in body.lines() {
-        let parts: Vec<&str> = line.trim().split_whitespace().collect();
+        let parts: Vec<&str> = line.split_whitespace().collect();
         if parts.len() >= 2 && parts[0].len() == 64 && parts[0].chars().all(|c| c.is_ascii_hexdigit()) {
             let file = parts[1].trim_start_matches('*');
             let base = Path::new(file)
@@ -855,6 +855,23 @@ where
     })
 }
 
+fn rename_replacing_with_retry(src: &Path, dest: &Path) -> Result<(), String> {
+    let mut last_err = String::new();
+    for attempt in 0..4 {
+        let _ = fs::remove_file(dest);
+        match fs::rename(src, dest) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = e.to_string();
+                if attempt < 3 {
+                    std::thread::sleep(Duration::from_millis(120 * (attempt as u64 + 1)));
+                }
+            }
+        }
+    }
+    Err(last_err)
+}
+
 async fn stream_download(
     client: &reqwest::Client,
     asset: &ResolvedAsset,
@@ -887,16 +904,32 @@ async fn stream_download(
 
     while let Some(item) = stream.next().await {
         if let Err(e) = check_canceled() {
+            drop(file);
             let _ = fs::remove_file(&tmp);
             return Err(e);
         }
-        let chunk = item.map_err(|e| format!("Stream error for {}: {e}", asset.name))?;
-        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        let chunk = match item {
+            Ok(c) => c,
+            Err(e) => {
+                drop(file);
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("Stream error for {}: {e}", asset.name));
+            }
+        };
+        if let Err(e) = file.write_all(&chunk) {
+            drop(file);
+            let _ = fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
         hasher.update(&chunk);
         downloaded_acc.fetch_add(chunk.len() as u64, Ordering::Relaxed);
         on_tick();
     }
-    file.flush().map_err(|e| e.to_string())?;
+    if let Err(e) = file.flush() {
+        drop(file);
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
     drop(file);
 
     if let Some(expected) = &asset.expected_sha256 {
@@ -910,8 +943,10 @@ async fn stream_download(
         }
     }
 
-    let _ = fs::remove_file(dest);
-    fs::rename(&tmp, dest).map_err(|e| e.to_string())?;
+    if let Err(e) = rename_replacing_with_retry(&tmp, dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
     Ok(())
 }
 
@@ -921,9 +956,14 @@ fn copy_file_atomic(src: &Path, dest: &Path) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let tmp = dest.with_extension("tmp");
-    fs::copy(src, &tmp).map_err(|e| e.to_string())?;
-    let _ = fs::remove_file(dest);
-    fs::rename(&tmp, dest).map_err(|e| e.to_string())?;
+    if let Err(e) = fs::copy(src, &tmp) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    if let Err(e) = rename_replacing_with_retry(&tmp, dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
     Ok(())
 }
 
@@ -1382,10 +1422,12 @@ where
                     l == format!("lumenlance-linux-{arch_suffix}") || l == "lumenlance"
                 }
             };
-            if let Ok(r) = resolve_asset_url(&client, EXT_REPO, lance_tag, lance_match)
-                .await
-                .or(resolve_asset_url(&client, LUMEN_REPO, &tag, lance_match).await)
-            {
+            // Check EXT_REPO first (authoritative SHA256SUMS for lumenlance.exe); only query LUMEN_REPO lazily if missing.
+            let lance_res = match resolve_asset_url(&client, EXT_REPO, lance_tag, lance_match).await {
+                Ok(r) => Ok(r),
+                Err(_) => resolve_asset_url(&client, LUMEN_REPO, &tag, lance_match).await,
+            };
+            if let Ok(r) = lance_res {
                 if let Some(sz) = r.size {
                     total_acc.fetch_add(sz, Ordering::Relaxed);
                 }
@@ -1469,62 +1511,112 @@ where
             })
         };
 
-        if let Some(src) = &local_lumen {
-            copy_file_atomic(src, &exe_path())?;
-            set_exec(&exe_path());
-        } else if let Some(r) = &lumen_remote {
-            stream_download(&client, r, &exe_path(), downloaded_acc.clone(), on_tick.clone()).await?;
-            set_exec(&exe_path());
-        }
-
-        if let Some(src) = local_lance.or_else(local_lance_exe) {
-            copy_file_atomic(&src, &lance_path())?;
-            set_exec(&lance_path());
-        } else if let Some(r) = &lance_remote {
-            stream_download(&client, r, &lance_path(), downloaded_acc.clone(), on_tick.clone()).await?;
-            set_exec(&lance_path());
-        }
-
-        let mut vsix_to_install: Option<PathBuf> = None;
-        if ext_tag.is_some() {
-            if let Some(v) = local_vsix {
-                vsix_to_install = Some(v);
-            } else if let Some(r) = &ext_remote {
-                let dest = tmp_root.join(&r.name);
-                stream_download(&client, r, &dest, downloaded_acc.clone(), on_tick.clone()).await?;
-                vsix_to_install = Some(dest);
+        // Download / stage compiler, lumenlance, extension, and LLVM concurrently.
+        let lumen_fut = async {
+            if let Some(src) = &local_lumen {
+                let s = src.clone();
+                tokio::task::spawn_blocking(move || {
+                    copy_file_atomic(&s, &exe_path())?;
+                    set_exec(&exe_path());
+                    Ok::<(), String>(())
+                })
+                .await
+                .map_err(|e| e.to_string())??;
+            } else if let Some(r) = &lumen_remote {
+                stream_download(&client, r, &exe_path(), downloaded_acc.clone(), on_tick.clone()).await?;
+                set_exec(&exe_path());
             }
-        }
+            Ok::<(), String>(())
+        };
 
-        let mut llvm_archive: Option<PathBuf> = None;
-        if with_llvm {
-            if let Some(LocalLlvm::Archive(p)) = &local_llvm {
-                llvm_archive = Some(p.clone());
-            } else if let Some(LocalLlvm::Dir(d)) = &local_llvm {
-                copy_dir_recursive(d, &llvm_dir())?;
-                set_stage("llvm", "done", Some("Local directory copied".into()));
-            } else if let Some(r) = &llvm_remote {
-                let dest = tmp_root.join(llvm_asset_name());
-                match stream_download(&client, r, &dest, downloaded_acc.clone(), on_tick.clone()).await {
-                    Ok(()) => llvm_archive = Some(dest),
-                    Err(e) => {
-                        if cfg!(windows) || e == "__CANCELED__" {
-                            return Err(e);
-                        }
-                        let _ = fs::remove_file(&dest);
-                        if let Some(sys_clang) = find_system_clang() {
-                            used_system_llvm = true;
-                            let bn = sys_clang
-                                .file_name()
-                                .map(|s| s.to_string_lossy().to_string())
-                                .unwrap_or_else(|| "clang".into());
-                            llvm_fallback_reason = Some(format!("Using system {bn}"));
-                        } else {
-                            llvm_fallback_reason = Some("Download failed (install clang + lld)".into());
+        let lance_fut = async {
+            // Only use local_lance when installing from local workspace (never mix into remote tag installs).
+            if let Some(src) = &local_lance {
+                let s = src.clone();
+                tokio::task::spawn_blocking(move || {
+                    copy_file_atomic(&s, &lance_path())?;
+                    set_exec(&lance_path());
+                    Ok::<(), String>(())
+                })
+                .await
+                .map_err(|e| e.to_string())??;
+            } else if let Some(r) = &lance_remote {
+                stream_download(&client, r, &lance_path(), downloaded_acc.clone(), on_tick.clone()).await?;
+                set_exec(&lance_path());
+            }
+            Ok::<(), String>(())
+        };
+
+        let ext_fut = async {
+            if ext_tag.is_some() {
+                if let Some(v) = &local_vsix {
+                    return Ok::<Option<PathBuf>, String>(Some(v.clone()));
+                } else if let Some(r) = &ext_remote {
+                    let dest = tmp_root.join(&r.name);
+                    stream_download(&client, r, &dest, downloaded_acc.clone(), on_tick.clone()).await?;
+                    return Ok(Some(dest));
+                }
+            }
+            Ok(None)
+        };
+
+        let llvm_fut = async {
+            if with_llvm {
+                if let Some(LocalLlvm::Archive(p)) = &local_llvm {
+                    return Ok::<(Option<PathBuf>, bool, bool, Option<String>), String>((
+                        Some(p.clone()),
+                        false,
+                        false,
+                        None,
+                    ));
+                } else if let Some(LocalLlvm::Dir(d)) = &local_llvm {
+                    let src_d = d.clone();
+                    tokio::task::spawn_blocking(move || copy_dir_recursive(&src_d, &llvm_dir()))
+                        .await
+                        .map_err(|e| e.to_string())??;
+                    return Ok((None, true, false, None));
+                } else if let Some(r) = &llvm_remote {
+                    let dest = tmp_root.join(llvm_asset_name());
+                    match stream_download(&client, r, &dest, downloaded_acc.clone(), on_tick.clone()).await {
+                        Ok(()) => return Ok((Some(dest), false, false, None)),
+                        Err(e) => {
+                            if cfg!(windows) || e == "__CANCELED__" {
+                                return Err(e);
+                            }
+                            let _ = fs::remove_file(&dest);
+                            if let Some(sys_clang) = find_system_clang() {
+                                let bn = sys_clang
+                                    .file_name()
+                                    .map(|s| s.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| "clang".into());
+                                return Ok((None, false, true, Some(format!("Using system {bn}"))));
+                            }
+                            return Ok((
+                                None,
+                                false,
+                                false,
+                                Some("Download failed (install clang + lld)".into()),
+                            ));
                         }
                     }
                 }
             }
+            Ok((None, false, false, None))
+        };
+
+        let (lumen_res, lance_res, ext_res, llvm_res) = tokio::join!(lumen_fut, lance_fut, ext_fut, llvm_fut);
+        lumen_res?;
+        lance_res?;
+        let vsix_to_install = ext_res?;
+        let (llvm_archive, llvm_local_dir_copied, llvm_dl_sys, llvm_dl_reason) = llvm_res?;
+        if llvm_local_dir_copied {
+            set_stage("llvm", "done", Some("Local directory copied".into()));
+        }
+        if llvm_dl_sys {
+            used_system_llvm = true;
+        }
+        if llvm_dl_reason.is_some() {
+            llvm_fallback_reason = llvm_dl_reason;
         }
 
         check_canceled()?;
@@ -1771,7 +1863,35 @@ where
         stages: Some(stages.clone()),
     });
 
-    let _ = fs::remove_dir_all(root_dir());
+    let remove_err = if root_dir().exists() {
+        fs::remove_dir_all(root_dir()).err()
+    } else {
+        None
+    };
+    if root_dir().exists() {
+        stages[3].status = "error".into();
+        let detail = remove_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "Files still in use".into());
+        stages[3].detail = Some(detail.clone());
+        emit(ProgressUpdate {
+            status: Some("Uninstall incomplete".into()),
+            progress: Some(100.0),
+            speed_bps: None,
+            downloaded_bytes: None,
+            total_bytes: None,
+            stages: Some(stages),
+        });
+        return ActionResult {
+            ok: false,
+            canceled: None,
+            message: format!(
+                "Cleaned User PATH, but some files remain in {} ({detail}). Close running terminals or editors and retry.",
+                root_dir().display()
+            ),
+        };
+    }
+
     stages[3].status = "done".into();
     emit(ProgressUpdate {
         status: Some("Uninstall complete".into()),
@@ -1789,5 +1909,69 @@ where
             "Stopped running Lumen processes, removed {}, and cleaned your User PATH.",
             root_dir().display()
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let d = env::temp_dir().join(format!("lumen-installer-test-{name}-{nanos}"));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn parse_sha256_sums_handles_binary_marker_and_paths() {
+        let h1 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let h2 = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
+        let raw = format!("{h1}  lumen.exe\n{h2} *dir/lumenlance.exe\ninvalid line\n");
+        let parsed = parse_sha256_sums(&raw);
+        assert_eq!(parsed.get("lumen.exe").map(String::as_str), Some(h1));
+        assert_eq!(
+            parsed.get("lumenlance.exe").map(String::as_str),
+            Some(h2.to_lowercase().as_str())
+        );
+        assert_eq!(parsed.len(), 2);
+    }
+
+    #[test]
+    fn parse_vsix_ver_extracts_semver_tuple() {
+        assert_eq!(parse_vsix_ver("lumen-lang-0.27.0.vsix"), (0, 27, 0));
+        assert_eq!(parse_vsix_ver("LUMEN-LANG-1.2.3.VSIX"), (1, 2, 3));
+        assert_eq!(parse_vsix_ver("other-1.2.3.vsix"), (0, 0, 0));
+        assert_eq!(parse_vsix_ver("lumen-lang-bad.vsix"), (0, 0, 0));
+    }
+
+    #[test]
+    fn copy_file_atomic_replaces_existing_file() {
+        let dir = temp_dir("atomic");
+        let src = dir.join("src.bin");
+        let dst = dir.join("dst.bin");
+        fs::write(&src, b"new-bytes").unwrap();
+        fs::write(&dst, b"old-bytes").unwrap();
+        copy_file_atomic(&src, &dst).unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"new-bytes");
+        assert!(!dst.with_extension("tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalize_llvm_extract_unwraps_nested_root() {
+        let dir = temp_dir("llvm-norm");
+        let stage = dir.join("stage");
+        let nested_bin = stage.join("lumen-llvm-pkg").join("bin");
+        fs::create_dir_all(&nested_bin).unwrap();
+        let clang = exe_ext("clang");
+        fs::write(nested_bin.join(&clang), b"stub").unwrap();
+        let target = dir.join("out");
+        normalize_llvm_extract(&stage, &target).unwrap();
+        assert!(target.join("bin").join(&clang).is_file());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

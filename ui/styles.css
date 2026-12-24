@@ -598,27 +598,39 @@ main[data-view="done"]:has(#doctorMatrix:not([hidden])) {
 /* The landscape uses the same twilight and daylight palettes as Lumen web. */
 :root {
   --hot: #ff923e;
-  --zenith: #0a1844;
+  --zenith: #071235;
+  --sky-mid: #1a377c;
   --dusk: #365eb5;
-  --mist: #9dc7f4;
-  --lunar: #a9f9ff;
-  --ridge: #354e94;
-  --valley: #1e346c;
-  --crag: #0d2046;
-  --ground: #0b2142;
+  --mist: #9ad1f7;
+  --aurora-a: #5efaf2;
+  --aurora-b: #6894ff;
+  --cloud: #b9defa;
+  --lunar: #b4fbff;
+  --ridge: #314b90;
+  --valley: #1b3169;
+  --crag: #0c1f45;
+  --ground: #0f2c56;
+  --ground-deep: #06162f;
   --rim: #69edea;
+  --rim-glow: #69edea;
 }
 [data-theme="light"] {
   --hot: #c04c00;
-  --zenith: #6cb7f4;
-  --dusk: #f2c6c1;
-  --mist: #ffe0ce;
-  --lunar: #fffbe4;
-  --ridge: #8d9eda;
-  --valley: #4c70ae;
-  --crag: #243f70;
-  --ground: #aaceec;
-  --rim: #f2ffff;
+  --zenith: #58aef2;
+  --sky-mid: #96ccf8;
+  --dusk: #f4c8c7;
+  --mist: #ffe5d2;
+  --aurora-a: #fff9e6;
+  --aurora-b: #ffd7dc;
+  --cloud: #fffaf5;
+  --lunar: #fffce6;
+  --ridge: #879ad8;
+  --valley: #4a6ea9;
+  --crag: #233e6f;
+  --ground: #b8d8f2;
+  --ground-deep: #80b0dc;
+  --rim: #f5ffff;
+  --rim-glow: #ffffff;
 }
 body { grid-template-columns: minmax(0,1fr); }
 aside {
@@ -645,36 +657,49 @@ aside {
 .gaze { transform-origin: 202px 353px; animation: watch 9.2s ease-in-out infinite; }
 .ear { transform-origin: 735px 155px; animation: listen 7.3s ease-in-out infinite; }
 .eye { transform-origin: 807px 193px; animation: blink 6.1s linear infinite; }
-.plume { transform-origin: 127px 510px; animation: sway 5.8s ease-in-out infinite alternate; }
-.ribbon { animation: wave 3.9s ease-in-out infinite; }
-.ribbon-back { animation: flutter 3.1s ease-in-out infinite; }
-.twinkle { animation: glint 3s ease-in-out infinite alternate; }
-.satellite { animation: orbit-dot 10s ease-in-out infinite alternate; }
-.meteor { opacity: 0; animation: crossing 12s 2s ease-out infinite; }
+/* Gentle upward sway keeps tail tip well above ground y=533 at every angle. */
+.plume { transform-origin: 118px 508px; animation: sway 5.4s ease-in-out infinite alternate; }
+/* Continuous wave geometry is driven by aurora.ts; keep a subtle knot breath animation. */
+.ribbon { transform-origin: 181px 346px; animation: ribbon-pulse 3.9s ease-in-out infinite alternate; }
+.aurora-ribbon-a { transform-origin: 50% 50%; animation: aurora-drift-a 14s ease-in-out infinite alternate; }
+.aurora-ribbon-b { transform-origin: 50% 50%; animation: aurora-drift-b 18s ease-in-out infinite alternate; }
+.clouds { animation: cloud-drift 42s linear infinite; }
+.twinkle-a { animation: glint 3.2s ease-in-out infinite alternate; }
+.twinkle-b { animation: glint 4.8s 1s ease-in-out infinite alternate; }
+.twinkle-c { animation: glint 6.2s 2.1s ease-in-out infinite alternate; }
+.satellite { animation: orbit-dot 9s ease-in-out infinite alternate; }
+.meteor-a { opacity: 0; animation: crossing-a 10.5s 1.6s ease-out infinite; }
+.meteor-b { opacity: 0; animation: crossing-b 16s 7.2s ease-out infinite; }
 @keyframes inhale { 50% { transform: scale(1.025,1.038); } }
 @keyframes watch {
-  25% { transform: translateY(-5px) rotate(-4deg); }
-  50% { transform: rotate(-2deg); }
-  75% { transform: translateY(-5px) rotate(2deg); }
+  25% { transform: translateY(-4px) rotate(-3.5deg); }
+  50% { transform: rotate(-1.5deg); }
+  75% { transform: translateY(-4px) rotate(2deg); }
 }
-@keyframes listen { 17%,25%,32% { transform: rotate(0); } 21%,28% { transform: rotate(-16deg); } }
+@keyframes listen { 17%,25%,32% { transform: rotate(0); } 21%,28% { transform: rotate(-15deg); } }
 @keyframes blink { 0%,48%,51%,90%,93%,100% { transform: scaleY(1); } 49.5%,91.5% { transform: scaleY(.08); } }
-@keyframes sway { to { transform: rotate(6deg); } }
-@keyframes wave {
-  0%,100% { d: path("M181 339C132 314 113 360 70 347Q53 337 36 359Q51 349 68 362C119 384 139 332 181 355Z"); }
-  32% { d: path("M181 339C135 351 120 320 69 336Q45 348 34 330Q44 362 71 352C123 336 135 369 181 355Z"); }
-  66% { d: path("M181 339C143 330 116 338 72 357Q47 365 32 348Q45 381 76 371C116 358 137 346 181 355Z"); }
+@keyframes sway { from { transform: rotate(-1.8deg); } to { transform: rotate(2.2deg); } }
+@keyframes ribbon-pulse { from { opacity: .94; } to { opacity: 1; } }
+@keyframes aurora-drift-a {
+  from { transform: translate(-18px, 6px) scaleY(.95); opacity: .78; }
+  to { transform: translate(22px, -8px) scaleY(1.1); opacity: 1; }
 }
-@keyframes flutter {
-  0%,100% { d: path("M177 339C124 340 126 386 58 371C107 400 147 356 177 351Z"); }
-  50% { d: path("M177 339C129 382 100 335 54 362C107 351 131 391 177 351Z"); }
+@keyframes aurora-drift-b {
+  from { transform: translate(18px, -4px) scaleY(1.08); opacity: .7; }
+  to { transform: translate(-18px, 8px) scaleY(.94); opacity: 1; }
 }
-@keyframes glint { from { opacity: .35; } to { opacity: 1; } }
-@keyframes orbit-dot { to { transform: translate(63px,-23px); } }
-@keyframes crossing {
-  0% { opacity: 0; transform: translate(300px,8px); }
-  3% { opacity: .85; }
-  12%,100% { opacity: 0; transform: translate(-90px,173px); }
+@keyframes cloud-drift { to { transform: translateX(-460px); } }
+@keyframes glint { from { opacity: .34; } to { opacity: 1; } }
+@keyframes orbit-dot { from { transform: translate(-6px, 3px); } to { transform: translate(62px,-22px); } }
+@keyframes crossing-a {
+  0% { opacity: 0; transform: translate(310px, 10px); }
+  3% { opacity: .9; }
+  12%,100% { opacity: 0; transform: translate(-80px, 168px); }
+}
+@keyframes crossing-b {
+  0% { opacity: 0; transform: translate(220px, 28px); }
+  2.5% { opacity: .78; }
+  10%,100% { opacity: 0; transform: translate(-70px, 152px); }
 }
 .titlebar { border-bottom: 1px solid var(--line); background: var(--surface); }
 .brand { font-weight: 850; font-style: italic; font-size: 20px; }
@@ -751,8 +776,8 @@ input[role="switch"]:checked { background: #0c969c; box-shadow: none; }
 }
 @media (max-width: 799px) {
   .hero { position: relative; isolation: isolate; }
-  aside { position: absolute; z-index: -1; inset: 0 0 0 auto; width: 42%; mask-image: linear-gradient(90deg,transparent,#000 39%); }
-  .vista { width: 100%; height: 135%; top: -13%; left: 8%; }
+  aside { position: absolute; z-index: -1; inset: 0 0 0 auto; width: 45%; mask-image: linear-gradient(90deg,transparent,#000 36%); }
+  .vista { width: 100%; height: 132%; top: -11%; left: 6%; }
   #viewIdle .hero {
     background: var(--bg);
     border-radius: 12px;

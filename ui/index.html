@@ -16,7 +16,7 @@
   </svg>
   <header class="titlebar">
     <div class="brand"><img src="lumen.svg" alt="" width="34" height="30" />Lumen <span>Installer</span></div>
-    <span class="version">v2.3.0</span>
+    <span class="version">v2.4.0</span>
     <div class="win-controls">
       <button id="btnMotion" title="Pause animations" aria-label="Pause animations">
         <svg viewBox="0 0 24 24"><path class="pause" d="M8 6v12m8-12v12" stroke-width="3"/><path class="play" d="m7 5 11 7-11 7z"/></svg>
@@ -39,59 +39,171 @@
     <svg class="vista" viewBox="0 0 360 690">
       <defs>
         <linearGradient id="twilight" x2="0" y2="1">
-          <stop stop-color="var(--zenith)"/>
-          <stop offset=".58" stop-color="var(--dusk)"/>
+          <stop offset="0" stop-color="var(--zenith)"/>
+          <stop offset=".34" stop-color="var(--sky-mid)"/>
+          <stop offset=".68" stop-color="var(--dusk)"/>
           <stop offset="1" stop-color="var(--mist)"/>
         </linearGradient>
+        <linearGradient id="horizon-haze" x2="0" y2="1">
+          <stop offset="0" stop-color="var(--mist)" stop-opacity="0"/>
+          <stop offset=".7" stop-color="var(--aurora-a)" stop-opacity=".2"/>
+          <stop offset="1" stop-color="var(--mist)" stop-opacity=".42"/>
+        </linearGradient>
+        <linearGradient id="aurora-a" x1="0" y1="0" x2="1" y2=".18">
+          <stop offset="0" stop-color="var(--aurora-a)" stop-opacity="0"/>
+          <stop offset=".3" stop-color="var(--aurora-a)" stop-opacity=".42"/>
+          <stop offset=".7" stop-color="var(--aurora-b)" stop-opacity=".28"/>
+          <stop offset="1" stop-color="var(--aurora-a)" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="aurora-b" x1="0" y1=".2" x2="1" y2="0">
+          <stop offset="0" stop-color="var(--aurora-b)" stop-opacity="0"/>
+          <stop offset=".36" stop-color="var(--aurora-b)" stop-opacity=".30"/>
+          <stop offset=".74" stop-color="var(--aurora-a)" stop-opacity=".22"/>
+          <stop offset="1" stop-color="var(--aurora-b)" stop-opacity="0"/>
+        </linearGradient>
+        <radialGradient id="moon-halo" cx="50%" cy="50%" r="50%">
+          <stop offset=".42" stop-color="var(--lunar)" stop-opacity=".28"/>
+          <stop offset=".72" stop-color="var(--aurora-a)" stop-opacity=".1"/>
+          <stop offset="1" stop-color="var(--lunar)" stop-opacity="0"/>
+        </radialGradient>
         <linearGradient id="moonlight" x2=".35" y2="1">
           <stop stop-color="var(--lunar)"/>
-          <stop offset="1" stop-color="var(--lunar)" stop-opacity=".12"/>
+          <stop offset=".72" stop-color="var(--lunar)" stop-opacity=".34"/>
+          <stop offset="1" stop-color="var(--lunar)" stop-opacity=".08"/>
+        </linearGradient>
+        <linearGradient id="ground-grad" x2="0" y2="1">
+          <stop offset="0" stop-color="var(--ground)"/>
+          <stop offset=".45" stop-color="var(--ground-deep)"/>
+          <stop offset="1" stop-color="var(--ground-deep)"/>
+        </linearGradient>
+        <linearGradient id="rim-glow" x2="0" y2="1">
+          <stop offset="0" stop-color="var(--rim-glow)" stop-opacity="0"/>
+          <stop offset="1" stop-color="var(--rim-glow)" stop-opacity=".34"/>
+        </linearGradient>
+        <linearGradient id="meteor-grad" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="var(--lunar)" stop-opacity=".95"/>
+          <stop offset="1" stop-color="var(--lunar)" stop-opacity="0"/>
         </linearGradient>
         <path id="star" d="M0 -8L1.6 -2L7 0L1.6 2L0 8L-1.6 2L-7 0L-1.6 -2Z"/>
+        <g id="cloud-drift" fill="var(--cloud)">
+          <path d="M-20 264Q44 252 108 258Q156 250 212 262Q132 269 44 267Z" opacity=".4"/>
+          <path d="M236 226Q294 216 350 223Q400 216 444 226Q372 232 288 230Z" opacity=".32"/>
+          <path d="M92 310Q148 302 204 307Q156 314 112 313Z" opacity=".24"/>
+        </g>
       </defs>
+
+      <!-- Rich 4-stop twilight / daylight sky -->
       <path d="M-500 -120H860V548H-500Z" fill="url(#twilight)"/>
+      <path d="M-500 240H860V548H-500Z" fill="url(#horizon-haze)"/>
+
+      <!-- Living aurora / prism sky ribbons -->
+      <g class="aurora-layer">
+        <path class="aurora-ribbon-a" fill="url(#aurora-a)" d="M-120 198Q40 124 200 162T520 112L520 184Q310 224 140 198T-120 256Z"/>
+        <path class="aurora-ribbon-b" fill="url(#aurora-b)" d="M-100 256Q68 188 228 214T520 164L520 232Q320 264 150 242T-100 298Z"/>
+      </g>
+
+      <!-- Three-tier twinkling starfield -->
       <g fill="var(--lunar)">
-        <g class="twinkle"><use href="#star" x="107" y="119"/><use href="#star" x="313" y="264"/></g>
-        <use href="#star" x="42" y="242"/>
-        <circle cx="174" cy="60" r="1.8"/><circle cx="61" cy="78" r="1"/>
-        <circle cx="276" cy="242" r="1.5"/><circle cx="124" cy="266" r="1.5"/>
-        <circle cx="70" cy="177" r="2"/><circle cx="332" cy="66" r="1.5"/>
-        <path class="meteor" d="M0 0L87 -37L6 -1Z"/>
+        <g class="twinkle-a">
+          <use href="#star" x="107" y="119"/>
+          <use href="#star" x="313" y="264" transform="scale(.82)" style="transform-origin: 313px 264px"/>
+          <circle cx="174" cy="60" r="1.9"/>
+          <circle cx="298" cy="48" r="1.5"/>
+          <circle cx="46" cy="148" r="1.4"/>
+        </g>
+        <g class="twinkle-b">
+          <use href="#star" x="42" y="242" transform="scale(.85)" style="transform-origin: 42px 242px"/>
+          <circle cx="61" cy="78" r="1.2"/>
+          <circle cx="276" cy="242" r="1.6"/>
+          <circle cx="152" cy="184" r="1.4"/>
+          <circle cx="332" cy="66" r="1.6"/>
+        </g>
+        <g class="twinkle-c">
+          <circle cx="124" cy="266" r="1.5"/>
+          <circle cx="70" cy="177" r="2"/>
+          <circle cx="218" cy="112" r="1.3"/>
+          <circle cx="28" cy="108" r="1.2"/>
+          <circle cx="242" cy="288" r="1.4"/>
+        </g>
+        <path class="meteor-a" fill="url(#meteor-grad)" d="M0 0L96 -34L8 -1.2Z"/>
+        <path class="meteor-b" fill="url(#meteor-grad)" d="M0 0L70 -24L6 -1Z"/>
       </g>
-      <g transform="translate(266 152)">
+
+      <!-- Ringed planet with atmospheric halo and orbiting satellite -->
+      <g transform="translate(262 152)">
+        <circle r="112" fill="url(#moon-halo)"/>
+        <path d="M-132 12A133 11 0 0 1 132 -12" transform="rotate(-16)" stroke="var(--lunar)" stroke-width="1" opacity=".36" fill="none"/>
         <circle r="67" fill="url(#moonlight)"/>
-        <path d="M-65 -16A67 67 0 0 1 66 -11" fill="none" stroke="var(--lunar)" stroke-width="1.5"/>
-        <ellipse rx="133" ry="11" transform="rotate(-16)" stroke="var(--lunar)" stroke-width="1.1" opacity=".8" fill="none"/>
-        <circle class="satellite" cx="-100" cy="22" r="4" fill="var(--lunar)"/>
+        <path d="M-65 -16A67 67 0 0 1 66 -11" fill="none" stroke="var(--lunar)" stroke-width="1.6"/>
+        <path d="M-52 -42A67 67 0 0 1 54 -40" fill="none" stroke="var(--lunar)" stroke-width=".8" opacity=".45"/>
+        <path d="M-133 0A133 11 0 0 0 133 0" transform="rotate(-16)" stroke="var(--lunar)" stroke-width="1.3" opacity=".88" fill="none"/>
+        <g class="satellite">
+          <circle cx="-100" cy="22" r="4.2" fill="var(--lunar)"/>
+          <circle cx="-100" cy="22" r="8.5" fill="var(--lunar)" opacity=".2"/>
+        </g>
+        <circle cx="92" cy="-34" r="2.2" fill="var(--aurora-a)" opacity=".75"/>
       </g>
+
+      <!-- Drifting stylized cloud strata -->
+      <g class="clouds">
+        <use href="#cloud-drift" x="-460"/>
+        <use href="#cloud-drift" x="0"/>
+        <use href="#cloud-drift" x="460"/>
+      </g>
+
+      <!-- Layered mountain silhouettes -->
       <path fill="var(--ridge)" d="M-500 335L-93 405L53 301L99 336L125 330L200 385L326 319L414 349L860 283V575H-500Z"/>
-      <path fill="var(--dusk)" d="M-48 373L53 301L25 340L43 332ZM266 350L326 319L306 347L320 341Z"/>
+      <path fill="var(--dusk)" opacity=".7" d="M-48 373L53 301L25 340L43 332ZM266 350L326 319L306 347L320 341Z"/>
       <path fill="var(--valley)" d="M-500 358L-23 370L52 409L99 396L250 450L404 351L860 407V610H-500Z"/>
       <path fill="var(--crag)" d="M-500 461L-20 421L122 481L194 459L298 477L418 422L860 495V610H-500Z"/>
-      <path fill="var(--ground)" d="M-500 607L360 512L860 498V1900H-500Z"/>
-      <path fill="var(--rim)" d="M-500 604L360 510L860 496V500L360 514L-500 608Z"/>
-      <path fill="var(--crag)" opacity=".45" d="M-34 591L247 542L150 571L344 547L196 590L251 566ZM109 635L346 572L264 611L309 587Z"/>
-      <ellipse cx="174" cy="534" rx="103" ry="5" transform="rotate(-6 174 534)" fill="#0b1744" opacity=".46"/>
 
-      <!-- Seated in profile. The paws and haunch stay anchored to the ledge. -->
+      <!-- Sculpted snow ledge with luminous bevel rim -->
+      <path fill="url(#ground-grad)" d="M-500 607L360 512L860 498V1900H-500Z"/>
+      <path fill="url(#rim-glow)" d="M-500 589L360 495L860 481V500L360 514L-500 608Z"/>
+      <path fill="var(--rim)" d="M-500 604L360 510L860 496V501L360 515L-500 609Z"/>
+      <path fill="#ffffff" opacity=".48" d="M-500 604L360 510L860 496V497.6L360 511.6L-500 605.6Z"/>
+      <path fill="var(--crag)" opacity=".45" d="M-34 591L247 542L150 571L344 547L196 590L251 566ZM109 635L346 572L264 611L309 587Z"/>
+      <path fill="var(--rim)" opacity=".18" d="M-12 574L92 562L42 574ZM212 536L318 525L272 537Z"/>
+
+      <!-- Ambient drifting alpine light/snow motes -->
+      <path class="motes" fill="var(--rim-glow)" opacity=".65" d=""/>
+
+      <ellipse cx="174" cy="534" rx="108" ry="5.5" transform="rotate(-6 174 534)" fill="#08143c" opacity=".48"/>
+
+      <!-- Seated in profile. Paws, haunch, and tail stay cleanly above the y=533 ledge. -->
       <g transform="rotate(-6 174 534)">
+        <!-- Far front leg -->
         <path fill="#678dcc" d="M201 377L233 384L237 509L257 514Q265 517 264 531H226Q220 529 219 517Z"/>
+        <path fill="#4a70b2" opacity=".65" d="M202 420L219 434L224 521L233 529H226Q220 529 219 517Z"/>
+
+        <!-- Cohesive cel-shaded tail anchored inside rear haunch, sweeping UPWARD strictly above y=522 -->
         <g class="plume">
-          <path fill="#fffdf6" d="M137 487Q98 481 71 510Q43 537 8 514Q30 555 77 544L63 551Q105 550 142 516Z"/>
-          <path fill="#98bbf1" d="M136 504Q92 533 68 534L80 529Q44 539 8 514Q30 555 77 544L63 551Q105 550 142 516Z"/>
+          <path data-tail="main" fill="#fffdf6" d="M122 511L116 490L94 482L76 465L58 452L46 432L32 418L34 442L46 460L42 473L60 490L72 503L94 514L118 518Z"/>
+          <path data-tail="shade" fill="#98bbf1" d="M122 511L100 506L80 495L62 478L46 456L34 442L46 460L42 473L60 490L72 503L94 514L118 518Z"/>
+          <path data-tail="hi" fill="#eefdff" opacity=".84" d="M112 492L92 484L75 468L59 456L48 438L38 426L50 448L68 466L89 485Z"/>
         </g>
+
+        <!-- Torso / chest -->
         <g class="chest">
           <path fill="#fffdf6" d="M101 495Q99 456 132 421Q157 395 165 353L157 357Q170 318 194 308L232 334Q250 376 227 416L229 401Q207 434 201 481L181 509L155 493Z"/>
           <path fill="#98bbf1" d="M136 475Q178 438 186 386L163 396L207 345L232 334Q250 376 227 416L229 401Q207 434 201 481L181 509L155 493Z"/>
         </g>
+
+        <!-- Seated haunch & folded hind leg (overlaps tail root seamlessly) -->
         <path fill="#fffdf6" d="M154 444Q116 437 102 474Q85 523 120 533H196Q199 520 179 516L157 510Q194 472 154 444Z"/>
         <path fill="#98bbf1" d="M127 533Q103 528 104 494Q110 518 141 516L159 517L146 522L183 525L187 533Z"/>
+        <path fill="#b7d4fa" opacity=".45" d="M105 492Q114 510 130 515L118 521Q104 512 105 492Z"/>
+
+        <!-- Near front leg -->
         <path fill="#fffdf6" d="M180 381L214 398L210 512L230 518Q237 520 237 533H199Q191 531 192 521L181 434Q170 406 180 381Z"/>
         <path fill="#98bbf1" d="M177 391L196 413L200 516L220 525H193L181 434Z"/>
+
+        <!-- Head, ruff, ears, eye, and animated scarf -->
         <g class="gaze">
           <path fill="#eef7ff" d="M161 349L173 307L159 316L186 278L226 292L248 343L226 384L225 366L205 388L179 361Z"/>
           <g transform="translate(211 303) rotate(-56) scale(.62) translate(-777 -197)">
             <path fill="#739fdf" d="M755 170L743 119L798 163Z"/>
+            <path fill="#182f60" d="M756 151L747 127L774 152Z"/>
             <path fill="#fffdf6" d="M675 196L735 155Q794 140 826 190L886 208L875 227L856 231L843 246L802 245L748 262L759 245L685 254L711 230L674 229L700 209Z"/>
             <path fill="#98bbf1" d="M685 254L752 204L802 222L778 226L803 233L848 236L843 246L802 245L748 262L759 245Z"/>
             <g class="ear">
@@ -102,10 +214,12 @@
             <g class="eye">
               <path fill="#142753" d="M776 173L815 189L823 204L799 197Z"/>
               <path fill="#13f5ff" d="M795 185L813 191L818 199L803 195Z"/>
+              <path fill="#eaffff" d="M799 187L807 190L804 193L798 190Z"/>
             </g>
           </g>
-          <path class="ribbon-back" fill="#df4215" d="M177 339C124 340 126 386 58 371C107 400 147 356 177 351Z"/>
-          <path class="ribbon" fill="#ff811e" d="M181 339C132 314 113 360 70 347Q53 337 36 359Q51 349 68 362C119 384 139 332 181 355Z"/>
+          <path class="ribbon-back" fill="#d63d14" d="M177 339C124 340 126 386 58 371C107 400 147 356 177 351Z"/>
+          <path class="ribbon" fill="#ff7819" d="M181 339C132 314 113 360 70 347Q53 337 36 359Q51 349 68 362C119 384 139 332 181 355Z"/>
+          <path class="ribbon-shade" fill="#d64114" d="M181 347C134 345 113 364 70 356Q53 347 36 359Q51 349 68 362C119 384 139 332 181 355Z"/>
           <path fill="#ff7117" d="M171 332Q204 347 239 325L243 345Q213 368 170 350Z"/>
           <path fill="#d64313" d="M173 339Q197 355 223 346L207 354L174 350Z"/>
           <path fill="#ff9837" d="M168 333L185 331L191 347L172 357L163 349Z"/>
@@ -119,10 +233,10 @@
         <h1 id="headline"><span id="verb">Install</span> Lumen</h1>
         <label class="release picker" title="Choose a toolchain release">
           <span class="beacon"></span>
-          <select id="selLumen" aria-label="Toolchain release" disabled><option>Checking releases…</option></select>
+          <select id="selLumen" aria-label="Toolchain release" disabled><option>Checking releases&hellip;</option></select>
           <svg><use href="#chevron"/></svg>
         </label>
-        <p>The compiler and Lumenlance language server are included.</p>
+        <p>Python-like syntax. Native speed. Compiler &amp; LSP included.</p>
       </div>
 
       <div class="card">
@@ -145,7 +259,7 @@
           <div>
             <label id="extTitle" for="chkExt">VS Code extension</label>
             <label id="extPickerWrap" class="picker compact" hidden>
-              <select id="selExt" aria-label="Extension version" disabled><option>Loading…</option></select>
+              <select id="selExt" aria-label="Extension version" disabled><option>Loading&hellip;</option></select>
               <svg><use href="#chevron"/></svg>
             </label>
             <small id="extDesc">Add diagnostics, snippets and build tasks to VS Code.</small>
@@ -154,7 +268,7 @@
         </div>
         <div class="option destination">
           <svg class="icon"><use href="#folder"/></svg>
-          <div>Install location<code id="destPath">Checking folder…</code></div>
+          <div>Install location<code id="destPath">Checking folder&hellip;</code></div>
           <button id="btnOpenFolderIdle" class="subtle" title="Open installation folder">Open <svg><use href="#arrow"/></svg></button>
         </div>
         <div class="inventory">Detected on this computer</div>
